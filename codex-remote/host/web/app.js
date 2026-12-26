@@ -30,6 +30,13 @@ function theme() {
   const value = $('theme').value;
   document.documentElement.dataset.theme = value === 'auto' ? (dark.matches ? 'dark' : 'light') : value;
 }
+let hostAccent = 'teal';
+$('color').value = localStorage.getItem('remote-accent') || 'host';
+function setAccent() {
+  document.documentElement.dataset.accent = $('color').value === 'host' ? hostAccent : $('color').value;
+}
+$('color').onchange = () => { localStorage.setItem('remote-accent', $('color').value); setAccent(); };
+setAccent();
 theme(); dark.addEventListener('change',theme);
 $('theme').onchange = () => { localStorage.setItem('remote-theme',$('theme').value); theme(); };
 function forget() {
@@ -341,7 +348,7 @@ if (token) {
     try {
       const prefs = await api('/appearance');
       const el = document.documentElement;
-      el.dataset.accent = prefs.accent || 'teal';
+      hostAccent = prefs.accent || 'teal'; setAccent();
       el.dataset.font = prefs.textSize || 'standard';
       el.dataset.density = prefs.density || 'regular';
       document.querySelector('header strong').textContent = prefs.title || 'ChatGPT Remote';

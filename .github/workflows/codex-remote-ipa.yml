@@ -17,9 +17,8 @@ concurrency:
 jobs:
   unsigned-ipa:
     name: Validate and build unsigned iPhone app
-    # Use the standard Intel pool when the arm64 macOS pool is capacity constrained.
-    # Xcode still cross-compiles the requested iphoneos arm64 application.
-    runs-on: macos-15-intel
+    # Standard Apple silicon runner with the iOS 27 SDK, not a paid larger runner.
+    runs-on: xcode-27
     timeout-minutes: 25
     defaults:
       run:
@@ -38,8 +37,14 @@ jobs:
         run: |
           set -euo pipefail
           sw_vers
+          if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK: $sdk"
+          [[ "$sdk" == 27.* || "$sdk" == 27 ]] || { echo "Expected iOS 27 SDK"; exit 1; }
           node --version
           python3 --version
       - name: Install locked portable QR and Web Push modules
@@ -69,6 +74,17 @@ jobs:
           test -s ChatGPT-Remote-unsigned.ipa
           test -s SHA256SUMS.txt
           shasum -a 256 --check SHA256SUMS.txt
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('ChatGPT-Remote-unsigned.ipa') as archive:
+              prefix = 'Payload/ChatGPTRemote.app/'
+              info = plistlib.loads(archive.read(prefix+'Info.plist'))
+              print('Packaged:',info['CFBundleShortVersionString'],info['DTSDKName'],info['DTXcode'],info['MinimumOSVersion'])
+              assert info['DTSDKName'].startswith('iphoneos27')
+              assert info.get('UIDesignRequiresCompatibility') is not True
+              assert info['MinimumOSVersion'] == '16.0'
+              assert len([name for name in archive.namelist() if name.endswith('lproj/Localizable.strings')]) >= 8
+          PY
       - name: Package the companion host source without local state
         run: |
           set -euo pipefail

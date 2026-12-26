@@ -27,4 +27,7 @@ aside{resize:horizontal;width:300px;min-width:215px;max-width:44vw;overflow:auto
 :root[data-font=large] body{font-size:19px}
 :root[data-density=compact] .message,:root[data-density=compact] .entry{padding:6px 9px;margin:4px 0}
 :root[data-density=compact] aside,:root[data-density=compact] article{padding:10px}
-
+:root[data-accent=pink]{--accent:#b8185b;--wash:#eb397c17}
+:root[data-accent=pink][data-theme=dark]{--accent:#ff91bb;--wash:#ff71a729}
+:root[data-accent=pink] .primary{color:white;background:#be1759}
+:root[data-accent=pink] .primary:hover{background:#a11049}

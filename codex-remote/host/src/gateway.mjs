@@ -38,7 +38,7 @@ export function createGateway({ stateDir, origin, addons, deliver = fetch }) {
       const raw = readFileSync(new URL('../web/appearance.json', import.meta.url),'utf8');
       const value = JSON.parse(raw.replace(/^\uFEFF/,''));
       const pick = (choices, key) => choices.includes(value[key]) ? value[key] : choices[0];
-      return { accent:pick(['teal','blue','violet','amber'],'accent'),
+      return { accent:pick(['teal','blue','violet','amber','pink'],'accent'),
         textSize:pick(['standard','compact','large'],'textSize'),
         density:pick(['regular','compact'],'density'),
         title:typeof value.title === 'string' ? value.title.trim().slice(0,48) : '' };

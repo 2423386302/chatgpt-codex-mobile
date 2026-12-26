@@ -6,6 +6,9 @@ import ImageIO
 
 struct ConversationView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.remoteAccent) private var remoteAccent
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let thread: RemoteThread
     @State private var draft = ""
     @State private var takeover = false
@@ -57,8 +60,11 @@ struct ConversationView: View {
                         if followBottom { withAnimation { reader.scrollTo("conversation-bottom", anchor: .bottom) } }
                     } label: {
                         Image(systemName: followBottom ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
-                            .font(.title2).padding(10).background(.regularMaterial, in: Circle())
-                    }.padding(12).accessibilityLabel(followBottom ? "关闭自动跟随新消息" : "跟随新消息")
+                            .font(.title2).frame(minWidth: 32, minHeight: 32)
+                    }
+                    .modifier(ConversationButtonChrome(prominent: false, circular: true))
+                    .tint(remoteAccent)
+                    .padding(12).accessibilityLabel(followBottom ? "关闭自动跟随新消息" : "跟随新消息")
                 }
             }
             if !pending.isEmpty {
@@ -131,19 +137,31 @@ struct ConversationView: View {
             Text(model.connectionNote).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
             Text(hasControl ? "已接管" : "只读浏览")
-                .font(.caption2.bold()).foregroundStyle(hasControl ? Color.teal : Color.secondary)
+                .font(.caption2.bold()).foregroundStyle(hasControl ? remoteAccent : Color.secondary)
                 .padding(.horizontal, 8).padding(.vertical, 4)
-                .background((hasControl ? Color.teal : Color.secondary).opacity(0.1), in: Capsule())
+                .background((hasControl ? remoteAccent : Color.secondary).opacity(0.12), in: Capsule())
         }.padding(.horizontal, 16).padding(.vertical, 8).background(Color(uiColor: .secondarySystemBackground))
     }
 
+    @ViewBuilder
     private var composer: some View {
-        VStack(spacing: 8) {
-            Divider()
+        if #available(iOS 26.0, *), !reduceTransparency {
+            // Related controls share one native sampling region; message content is never glass.
+            GlassEffectContainer(spacing: 12) { composerContent }
+        } else {
+            composerContent.background(Color(uiColor: .systemBackground))
+        }
+    }
+
+    private var composerContent: some View {
+        VStack(spacing: 10) {
             if !hasControl {
                 Button { takeover = true } label: {
                     HStack { if model.working { ProgressView() }; Label("接管此会话", systemImage: "hand.tap").bold() }.frame(maxWidth: .infinity).padding(.vertical, 8)
-                }.buttonStyle(.borderedProminent).disabled(model.working || !model.connected).padding(.horizontal, 14)
+                }
+                .modifier(ConversationButtonChrome(prominent: true))
+                .tint(remoteAccent)
+                .disabled(model.working || !model.connected).padding(.horizontal, 14)
                 Text("先停止电脑端同一会话，再在手机继续操作").font(.caption2).foregroundStyle(.secondary)
             } else {
                 if !attachments.isEmpty {
@@ -154,28 +172,40 @@ struct ConversationView: View {
                                     Image(systemName: item.kind == "image" ? "photo" : "doc.text")
                                     Text(item.name).lineLimit(1)
                                     Button { attachments.removeAll { $0.id == item.id } } label: { Image(systemName: "xmark.circle.fill") }.disabled(model.working)
-                                }.font(.caption).padding(8).background(Color.teal.opacity(0.1), in: Capsule())
+                                }.font(.caption).padding(.horizontal, 12).padding(.vertical, 10)
+                                    .modifier(ConversationGlassSurface(tint: remoteAccent.opacity(0.16), cornerRadius: 24))
                             }
                         }.padding(.horizontal, 12)
                     }
                 }
-                HStack {
-                    PhotosPicker(selection: $photo, matching: .images) { Label("图片", systemImage: "photo") }.disabled(uploading || model.working || attachments.count >= 8)
-                    Button { showImporter = true } label: { Label("附件", systemImage: "paperclip") }.disabled(uploading || model.working || attachments.count >= 8)
-                    Button { showSkills = true } label: { Label("技能", systemImage: "books.vertical") }
-                    Spacer()
-                    if uploading { ProgressView().controlSize(.small) }
-                    Button { showModels = true } label: { Text(selectedModel.isEmpty ? "默认模型" : selectedModel).lineLimit(1) }
-                }.font(.caption).padding(.horizontal, 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        PhotosPicker(selection: $photo, matching: .images) { Label("图片", systemImage: "photo").fixedSize() }
+                            .disabled(uploading || model.working || attachments.count >= 8)
+                        Button { showImporter = true } label: { Label("附件", systemImage: "paperclip").fixedSize() }
+                            .disabled(uploading || model.working || attachments.count >= 8)
+                        Button { showSkills = true } label: { Label("技能", systemImage: "books.vertical").fixedSize() }
+                        if uploading { ProgressView().controlSize(.small).padding(.horizontal, 6) }
+                        Button { showModels = true } label: {
+                            Label(selectedModel.isEmpty ? "默认模型" : selectedModel, systemImage: "cpu").fixedSize()
+                        }
+                    }
+                    .font(.subheadline)
+                    .modifier(ConversationButtonChrome(prominent: false))
+                    .tint(remoteAccent)
+                    .padding(.horizontal, 12).padding(.vertical, 3)
+                }
                 HStack(alignment: .bottom, spacing: 10) {
                     TextField("继续这段会话…", text: $draft, axis: .vertical)
-                        .lineLimit(1...6).padding(12)
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                        .lineLimit(1...(dynamicTypeSize.isAccessibilitySize ? 4 : 6)).padding(14)
+                        .modifier(ConversationGlassSurface(tint: nil, cornerRadius: 24))
                         .focused($inputFocused).disabled(model.working)
                     if model.activeTurnID != nil {
                         Button { Task { await model.interrupt() } } label: {
                             Image(systemName: "stop.fill").font(.title3).frame(width: 44, height: 44)
-                        }.buttonStyle(.bordered).tint(.orange).disabled(model.working || !model.connected).accessibilityLabel("停止当前任务")
+                        }
+                        .modifier(ConversationButtonChrome(prominent: false, circular: true))
+                        .tint(.orange).disabled(model.working || !model.connected).accessibilityLabel("停止当前任务")
                     } else {
                         Button {
                             let text = draft
@@ -187,10 +217,11 @@ struct ConversationView: View {
                                 }
                             }
                         } label: {
-                            Group { if model.working { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.title3.bold()) } }
-                                .frame(width: 44, height: 44).foregroundStyle(.white)
-                                .background(Color.teal, in: Circle())
+                            Group { if model.working { ProgressView() } else { Image(systemName: "arrow.up").font(.title3.bold()) } }
+                                .frame(minWidth: 28, minHeight: 28)
                         }
+                        .modifier(ConversationButtonChrome(prominent: true, circular: true))
+                        .tint(remoteAccent)
                         .disabled(model.working || uploading || !model.connected || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty))
                         .opacity(model.working || uploading || !model.connected || (draft.isEmpty && attachments.isEmpty) ? 0.45 : 1)
                         .accessibilityLabel("发送消息")
@@ -198,7 +229,7 @@ struct ConversationView: View {
                 }.padding(.horizontal, 12)
                 if model.activeTurnID != nil { Text("Codex 正在电脑上运行 · 可停止任务").font(.caption2).foregroundStyle(.secondary) }
             }
-        }.padding(.bottom, 8).background(.regularMaterial)
+        }.padding(.top, 8).padding(.bottom, 10)
     }
     private func appendDraft(_ text: String) {
         draft += (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + text
@@ -230,6 +261,47 @@ struct ConversationView: View {
 
 }
 
+/// Uses Apple's native Liquid Glass on modern systems, opaque semantic surfaces otherwise.
+/// Reduce Transparency deliberately skips glass rather than simulating it with another blur.
+private struct ConversationGlassSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let tint: Color?
+    let cornerRadius: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), !reduceTransparency {
+            content.glassEffect(.regular.tint(tint).interactive(), in: RoundedRectangle(cornerRadius: cornerRadius))
+        } else {
+            content
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay(RoundedRectangle(cornerRadius: cornerRadius)
+                    .strokeBorder((tint ?? Color.primary).opacity(reduceTransparency ? 0.24 : 0.1), lineWidth: 1))
+        }
+    }
+}
+
+private struct ConversationButtonChrome: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let prominent: Bool
+    var circular = false
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), !reduceTransparency {
+            if prominent {
+                content.buttonStyle(.glassProminent).buttonBorderShape(circular ? .circle : .capsule).controlSize(.large)
+            } else {
+                content.buttonStyle(.glass).buttonBorderShape(circular ? .circle : .capsule).controlSize(.regular)
+            }
+        } else if prominent {
+            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+        } else {
+            content.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.regular)
+        }
+    }
+}
+
 private enum AttachmentImageProcessor {
     // ImageIO creates a bounded thumbnail without first decoding the full camera raster.
     // The caller invokes this CPU work on a detached task, never on the UI actor.
@@ -256,6 +328,7 @@ private enum AttachmentImageProcessor {
 }
 
 struct MessageView: View {
+    @Environment(\.remoteAccent) private var remoteAccent
     let entry: ChatEntry
     @State private var expanded = false
 
@@ -274,7 +347,7 @@ struct MessageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
-                Image(systemName: icon).foregroundStyle(entry.kind == .user ? Color.secondary : Color.teal)
+                Image(systemName: icon).foregroundStyle(entry.kind == .user ? Color.secondary : remoteAccent)
                 Text(entry.title).font(.caption.bold()).foregroundStyle(.secondary)
                 Spacer()
                 if !entry.status.isEmpty { Text(statusLabel).font(.caption2).foregroundStyle(.secondary) }
@@ -319,6 +392,7 @@ private struct MarkdownBlock: Identifiable {
 }
 
 struct MarkdownMessage: View {
+    @Environment(\.remoteAccent) private var remoteAccent
     let text: String
     @Environment(\.openURL) private var openURL
     @State private var pendingLink: URL?
@@ -335,7 +409,7 @@ struct MarkdownMessage: View {
                 case .heading:
                     Text(inline(block.text)).font(.headline).textSelection(.enabled)
                 case .quote:
-                    HStack(alignment: .top, spacing: 10) { RoundedRectangle(cornerRadius: 2).fill(Color.teal.opacity(0.6)).frame(width: 3); Text(inline(block.text)).foregroundStyle(.secondary).textSelection(.enabled) }
+                    HStack(alignment: .top, spacing: 10) { RoundedRectangle(cornerRadius: 2).fill(remoteAccent.opacity(0.6)).frame(width: 3); Text(inline(block.text)).foregroundStyle(.secondary).textSelection(.enabled) }
                 case .paragraph:
                     Text(inline(block.text)).textSelection(.enabled)
                 }

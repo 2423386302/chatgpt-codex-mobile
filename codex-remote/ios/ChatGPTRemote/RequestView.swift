@@ -31,6 +31,8 @@ struct RequestView: View {
                     ForEach(Array(questions.enumerated()), id: \.offset) { _, question in questionFields(question) }
                     Section {
                         Button { submitAnswers() } label: { HStack { Spacer(); if submitting { ProgressView() }; Text("提交回答").bold(); Spacer() } }
+                            .remoteAction(prominent: true).controlSize(.large)
+                            .listRowBackground(Color.clear)
                             .disabled(!complete || submitting || !active)
                     } footer: { Text("输入仅发送到当前已配对电脑，不写入手机存储。标记为秘密的回答使用隐藏输入框。") }
                 } else if request.isApproval {

@@ -2,7 +2,14 @@
 
 非官方 iOS 客户端，参照 dsh-mobile 的远程访问设计，为电脑上的 **本地 Codex 工作会话**提供移动端。
 
-## 0.2.0 · 安装与升级
+## 0.3.0 · iOS 27 液态玻璃与粉色强调色
+
+- 使用 Xcode 27 和 iOS 27 SDK。iOS 26/27 使用 SwiftUI 的原生 Liquid Glass 按钮、输入框与悬浮操作，消息和代码保持普通可读背景。iOS 16–18 及开启“降低透明度”时，使用兼容样式。
+- 手机首页左上角滑杆 → 外观 → 强调色 → 粉色。保留青绿、蓝色、紫色及原有偏好。网页版在“设置 → 界面”中独立选择。
+- 首次连接：在手机和电脑使用同一 Tailscale 私有网络，按下面的方式 A 取得 HTTPS 地址。电脑解压主机包，双击 `codex-remote/Start-Host.cmd`，在 HTTPS origin 提示处粘贴地址。iPhone 点首页右上角 + → 扫描电脑配对二维码 → 核对地址 → 配对并添加。添加电脑页内置「手机与电脑怎么连接？」分步说明。
+- 手机端可直接继续使用 0.2 主机。更新电脑端时请保留原 `host/.state` 与 HTTPS 地址。相同签名身份、同一 App 标识覆盖安装更适合保留设备记录；更换签名后如果无法读取钥匙串，请重新配对。
+
+## 安装与升级
 
 下载本次构建的未签名 IPA 和电脑端 ZIP，两端一起更新。升级前先退出旧主机并备份原来的 `host/.state`，保留目录权限；同一电脑和同一 HTTPS 地址可沿用原设备记录。不要向他人分享配对二维码、链接和状态目录。
 
@@ -96,7 +103,7 @@ node .\host\src\main.mjs
 
 仓库的 `ChatGPT Remote - unsigned IPA` GitHub Actions 工作流会运行主机测试、编译设备 arm64 App 并上传未签名 IPA。无需 Apple 证书，不上传任何本机登录信息。
 
-有 Mac 时：
+在有 Xcode 27 的 Mac 上：
 
 ```sh
 bash codex-remote/scripts/build-ipa.sh
@@ -106,7 +113,7 @@ bash codex-remote/scripts/build-ipa.sh
 
 ## 网页外观热更新
 
-可请电脑上的 Codex 修改 `host/web/appearance.json`，或手工编辑。网页前台约每 15 秒加载上述 JSON 的四个字段：`title` 最多 48 个字符、`accent` 可选 teal / blue / violet / amber、`textSize` 可选 standard / large / compact、`density` 可选 regular / compact。只允许外观值，不执行动态脚本；原生 App 独立使用“偏好设置”。
+可请电脑上的 Codex 修改 `host/web/appearance.json`，或手工编辑。网页前台约每 15 秒加载上述 JSON 的四个字段：`title` 最多 48 个字符、`accent` 可选 teal / blue / violet / amber / pink、`textSize` 可选 standard / large / compact、`density` 可选 regular / compact。只允许外观值，不执行动态脚本；原生 App 独立使用“偏好设置”。
 
 ## 与上游的差异
 

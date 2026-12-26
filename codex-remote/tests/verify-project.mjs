@@ -143,6 +143,22 @@ assert.equal(parsed.info.CFBundlePackageType, 'APPL');
 assert.ok(parsed.info.NSLocalNetworkUsageDescription, 'LAN access needs a user-facing purpose');
 assert.notEqual(parsed.info.NSAppTransportSecurity?.NSAllowsArbitraryLoads, true, 'Do not disable ATS globally');
 
+assert.notEqual(parsed.info.UIDesignRequiresCompatibility, true, 'Must not opt out of native Liquid Glass');
+const design = text('ios/ChatGPTRemote/Preferences.swift');
+const conversation = text('ios/ChatGPTRemote/ConversationView.swift');
+assert.match(design, /case \.pink: return \.pink/);
+assert.match(design, /@AppStorage\("ui.color"\)/);
+assert.match(design, /\.buttonStyle\(\.glassProminent\)/);
+assert.match(design, /GlassEffectContainer/);
+assert.match(design, /accessibilityReduceTransparency/);
+assert.match(conversation, /\.glassEffect\(/);
+assert.match(conversation, /#available\(iOS 26/);
+assert.doesNotMatch(conversation, /Color\.teal\b/);
+assert.doesNotMatch(text('ios/ChatGPTRemote/ChatGPTRemoteApp.swift'), /\.tint\(\.teal\)/);
+const pink = JSON.parse(text('ios/ChatGPTRemote/Localizable.xcstrings')).strings['粉色'].localizations;
+assert.equal(pink.en.stringUnit.value, 'Pink');
+assert.equal(Object.keys(pink).length, 8);
+
 const buildScript = text('scripts/build-ipa.sh');
 assert.match(buildScript, /\bxcodebuild\b/, 'IPA packaging must compile an actual native target');
 assert.match(buildScript, /CODE_SIGNING_ALLOWED=NO/, 'The requested artifact must not require signing secrets');
@@ -157,7 +173,7 @@ assert.match(buildScript, /SHA256SUMS\.txt/);
 
 const workflow = text('.github/workflows/codex-remote-ipa.yml', repository);
 assert.match(workflow, /workflow_dispatch:/);
-assert.match(workflow, /runs-on:\s*macos-15-intel\b/);
+assert.match(workflow, /runs-on:\s*xcode-27\b/);
 assert.match(workflow, /timeout-minutes:\s*25\b/);
 assert.match(workflow, /permissions:\s*\n\s+contents:\s*read\b/);
 assert.match(workflow, /node --test codex-remote\/host\/test\/\*\.test\.mjs/);

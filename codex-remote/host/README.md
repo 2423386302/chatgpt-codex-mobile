@@ -1,4 +1,4 @@
-# Codex Remote 主机（0.2）
+# Codex Remote 主机（0.3）
 
 这是 iPhone 原生客户端和配套网页连接电脑 Codex 的主机程序，需 **Node.js 24+**。核心桥接不依赖 npm 包；终端二维码和 Web Push 使用可选扩展包。
 

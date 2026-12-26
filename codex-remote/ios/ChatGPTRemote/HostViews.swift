@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct HostListView: View {
+    @Environment(\.remoteAccent) private var remoteAccent
     @EnvironmentObject private var model: AppModel
     @State private var adding = false
     @State private var settingsHost: HostProfile?
@@ -15,9 +16,9 @@ struct HostListView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "laptopcomputer.and.iphone")
                                 .font(.system(size: 30, weight: .medium))
-                                .foregroundStyle(.teal)
+                                .foregroundStyle(.tint)
                                 .frame(width: 58, height: 58)
-                                .background(Color.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+                                .background(remoteAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("工作，随时接续").font(.title3.bold())
                                 Text("连接你的电脑，继续 Codex 会话").font(.subheadline).foregroundStyle(.secondary)
@@ -40,20 +41,21 @@ struct HostListView: View {
                             Text("添加第一台电脑").font(.headline)
                             Text("先在电脑启动 Codex Remote Host，再使用 HTTPS 地址与配对码连接。")
                                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            Button("添加电脑") { adding = true }.buttonStyle(.borderedProminent)
+                            Button { adding = true } label: { Label("添加电脑", systemImage: "plus") }
+                                .controlSize(.large).remoteAction(prominent: true)
                         }.frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                     ForEach(model.hosts) { host in
                         NavigationLink { ThreadListView(host: host) } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "desktopcomputer").font(.title2).foregroundStyle(.teal)
+                                Image(systemName: "desktopcomputer").font(.title2).foregroundStyle(.tint)
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(host.name).font(.headline)
                                     Text(host.origin).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
                                 if let reachable = model.hostReachability[host.id] {
-                                    Text(reachable ? "可达" : "离线").font(.caption2).foregroundStyle(reachable ? Color.teal : Color.secondary)
+                                    Text(reachable ? "可达" : "离线").font(.caption2).foregroundStyle(reachable ? remoteAccent : Color.secondary)
                                     Circle().fill(reachable ? Color.green : Color.gray).frame(width: 7, height: 7)
                                 }
                             }.padding(.vertical, 8)
@@ -99,7 +101,13 @@ struct AddHostView: View {
                     Text("配对后，此设备可以查看会话、发送指令以及批准电脑上的工具操作。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                Section { Button { scanner = true } label: { Label("扫描电脑配对二维码", systemImage: "qrcode.viewfinder") } }
+                Section {
+                    Button { scanner = true } label: {
+                        Label("扫描电脑配对二维码", systemImage: "qrcode.viewfinder")
+                            .frame(maxWidth: .infinity).padding(.vertical, 4)
+                    }.remoteAction(prominent: true).listRowBackground(Color.clear)
+                    NavigationLink { ConnectGuide() } label: { Label("手机与电脑怎么连接？", systemImage: "questionmark.circle") }
+                }
                 Section("电脑地址") {
                     TextField("https://your-computer.example", text: $address)
                         .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -124,7 +132,9 @@ struct AddHostView: View {
                         }
                     } label: {
                         HStack { Spacer(); if submitting { ProgressView() }; Text(submitting ? "正在配对…" : "配对并添加").bold(); Spacer() }
-                    }.disabled(submitting || address.isEmpty || pairingCode.isEmpty || deviceName.isEmpty)
+                    }.remoteAction(prominent: true).controlSize(.large)
+                        .listRowBackground(Color.clear)
+                        .disabled(submitting || address.isEmpty || pairingCode.isEmpty || deviceName.isEmpty)
                 }
             }
             .sheet(isPresented: $scanner) { PairScanner { origin, code in address = origin; pairingCode = code; scanner = false } }
@@ -165,7 +175,7 @@ struct HostSettingsView: View {
                     NavigationLink { DiagnosticsView() } label: { Label("连接诊断", systemImage: "stethoscope") }
                 }.disabled(model.currentHost?.id != host.id)
                 Section("关于") {
-                    Text("ChatGPT Remote 0.2.0").font(.headline)
+                    Text("ChatGPT Remote " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")).font(.headline)
                     Text("非 OpenAI 官方应用。参考 DSH Mobile 的远程访问设计；仅适配电脑上的 Codex app-server。")
                     Text("本版本不提供 APNs、后台持续运行或普通 ChatGPT 云聊天同步。")
                 }.font(.caption)
@@ -193,6 +203,7 @@ struct HostSettingsView: View {
 }
 
 struct ThreadListView: View {
+    @Environment(\.remoteAccent) private var remoteAccent
     @EnvironmentObject private var model: AppModel
     let host: HostProfile
     @State private var search = ""
@@ -228,7 +239,7 @@ struct ThreadListView: View {
                     if let selectedThread { ConversationView(thread: selectedThread).id(selectedThread.id) }
                     else {
                         VStack(spacing: 14) {
-                            Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 48)).foregroundStyle(.teal.opacity(0.6))
+                            Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 48)).foregroundStyle(remoteAccent.opacity(0.6))
                             Text("选择一段会话，继续工作").font(.title2.bold())
                             Text("消息与工具留在电脑，手机和平板负责连接。") .foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -262,7 +273,7 @@ struct ThreadListView: View {
                     if sizeClass == .regular {
                         Button { selectedThread = thread } label: { threadLabel(thread) }
                             .buttonStyle(.plain)
-                            .listRowBackground(selectedThread?.id == thread.id ? Color.teal.opacity(0.1) : Color.clear)
+                            .listRowBackground(selectedThread?.id == thread.id ? remoteAccent.opacity(0.1) : Color.clear)
                     } else {
                         NavigationLink { ConversationView(thread: thread) } label: { threadLabel(thread) }
                     }
@@ -298,7 +309,7 @@ struct ThreadListView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 Text(thread.title).font(.headline).foregroundStyle(.primary).lineLimit(2)
-                if thread.running { Image(systemName: "waveform").font(.caption).foregroundStyle(.teal) }
+                if thread.running { Image(systemName: "waveform").font(.caption).foregroundStyle(.tint) }
             }
             if !thread.cwd.isEmpty { Label(thread.cwd, systemImage: "folder").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             HStack {
@@ -309,4 +320,33 @@ struct ThreadListView: View {
         }.padding(.vertical, 5)
     }
 
+}
+
+private struct ConnectGuide: View {
+    var body: some View {
+        List {
+            Section("1 · 连接到同一私有网络") {
+                Text("电脑安装并登录 Codex，准备 Node.js 24 或更高版本。在电脑和 iPhone 上安装 Tailscale、登录同一网络并保持连接。")
+            }
+            Section("2 · 在 Windows PowerShell 中运行") {
+                command("tailscale serve --bg http://127.0.0.1:8787")
+                command("tailscale serve status")
+                Text("首次使用时，按 Tailscale 的提示开启 Serve。记下状态中显示的 https://…ts.net 地址。不要使用 127.0.0.1 作为手机地址。")
+            }
+            Section("3 · 启动电脑端") {
+                Text("解压电脑端 ZIP，双击 codex-remote 目录中的 Start-Host.cmd，粘贴刚才的 HTTPS 地址并回车。保持窗口打开。")
+            }
+            Section("4 · 在此设备配对") {
+                Text("返回“添加电脑”，扫描电脑窗口里的二维码。核对地址后点“配对并添加”。也可手动输入 HTTPS 地址、一次性配对码和设备名。")
+                Text("配对码仅用一次，10 分钟后失效。在电脑主机窗口输入 pair 可生成新码。请勿分享配对信息。")
+            }
+            Section("如果连接失败") {
+                Text("先用本机 Safari 打开同一 HTTPS 地址，出现配对页就说明网络可达，不用在网页另行配对。若打不开，请确认电脑未休眠、主机仍运行，两端 Tailscale 均在线且允许互访。")
+            }
+        }.navigationTitle("连接指南").navigationBarTitleDisplayMode(.inline)
+    }
+    private func command(_ value: String) -> some View {
+        Text(verbatim: value).font(.system(.subheadline, design: .monospaced))
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
 }

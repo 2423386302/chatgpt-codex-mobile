@@ -129,10 +129,10 @@ private struct SkillDetailView: View {
         .safeAreaInset(edge: .bottom) {
             if let onInsert, let text = skill.insertText, !content.isEmpty {
                 Button { onInsert(text); closeReader() } label: { Label("插入 \(text) 到输入框", systemImage: "text.badge.plus").frame(maxWidth: .infinity).padding(8) }
-                    .buttonStyle(.borderedProminent).padding().background(.regularMaterial)
+                    .remoteAction(prominent: true).padding()
             } else if let text = skill.insertText, !content.isEmpty {
                 Button { UIPasteboard.general.string = text; copied = true } label: { Label("复制技能引用", systemImage: "doc.on.doc") }
-                    .buttonStyle(.borderedProminent).padding()
+                    .remoteAction(prominent: true).padding()
             }
         }
         .task { await load() }
@@ -157,19 +157,19 @@ struct LocalSkillReader: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if bodyText.isEmpty {
-                    Image(systemName: "books.vertical.fill").font(.largeTitle).foregroundStyle(.teal)
+                    Image(systemName: "books.vertical.fill").font(.largeTitle).foregroundStyle(.tint)
                     Text("从“文件”打开 SKILL.md").font(.title2.bold())
                     Text("无需配对电脑。只读取你选中的 UTF-8 文本，最大 128 KiB。文档不上传、不执行，关闭此页后不再保留。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 HStack {
                     Button { choosing = true } label: { Label("选择文件", systemImage: "folder") }
-                        .buttonStyle(.borderedProminent).disabled(reading)
+                        .remoteAction(prominent: true).disabled(reading)
                     if !bodyText.isEmpty {
                         Button {
                             UIPasteboard.general.setItems([["public.utf8-plain-text":bodyText]], options:[.localOnly:true, .expirationDate:Date().addingTimeInterval(180)])
                             copied = true
-                        } label: { Label(copied ? "已复制" : "复制全文", systemImage: "doc.on.doc") }.buttonStyle(.bordered)
+                        } label: { Label(copied ? "已复制" : "复制全文", systemImage: "doc.on.doc") }.remoteAction()
                     }
                     if reading { ProgressView() }
                 }

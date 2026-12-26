@@ -24,13 +24,13 @@ struct PairScanner: View {
                             .overlay(Image(systemName: "viewfinder").font(.system(size: 94, weight: .ultraLight)).foregroundColor(.white.opacity(0.85)))
                             .accessibilityLabel("扫描电脑窗口中的二维码")
                     } else {
-                        Image(systemName: "qrcode.viewfinder").font(.system(size: 70)).foregroundStyle(.teal).padding()
+                        Image(systemName: "qrcode.viewfinder").font(.system(size: 70)).foregroundStyle(.tint).padding()
                         if camera == .notDetermined {
                             Button("打开相机") {
                                 AVCaptureDevice.requestAccess(for: .video) { ok in
                                     DispatchQueue.main.async { camera = ok ? .authorized : .denied }
                                 }
-                            }.buttonStyle(.borderedProminent)
+                            }.remoteAction(prominent: true)
                         } else {
                             Text("相机不可用。请粘贴配对链接，或在系统设置中允许相机访问。")
                                 .foregroundStyle(.secondary)
@@ -40,7 +40,7 @@ struct PairScanner: View {
                     SecureField("粘贴电脑上的 HTTPS 配对链接", text: $link)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                     if failed { Text("链接无效，请使用电脑窗口中的配对二维码或链接。").foregroundStyle(.red) }
-                    Button("填入配对信息") { read(link) }.buttonStyle(.borderedProminent).disabled(link.isEmpty)
+                    Button("填入配对信息") { read(link) }.remoteAction(prominent: true).disabled(link.isEmpty)
                 }.padding(22)
             }
             .navigationTitle("扫码配对").navigationBarTitleDisplayMode(.inline)

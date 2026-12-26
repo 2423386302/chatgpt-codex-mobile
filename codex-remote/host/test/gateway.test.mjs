@@ -49,7 +49,7 @@ test('web push requires explicit subscription, filters categories, revokes and p
   const gateway = createGateway(config);
   const sub = createSub();
   const style = await gateway.push('GET','/v1/appearance',device,{});
-  assert.ok(['blue','violet','teal','amber'].includes(style.accent));
+  assert.ok(['blue','violet','teal','amber','pink'].includes(style.accent));
   assert.deepEqual(Object.keys(style).sort(), ['accent','density','textSize','title']);
   const get = () => gateway.push('GET','/v1/push',device,{});
   assert.deepEqual((await get()).categories,[]);

@@ -33,7 +33,9 @@ struct NewThreadView: View {
                             catch { self.error = error.localizedDescription }
                             busy = false
                         }
-                    } label: { HStack { Spacer(); if busy { ProgressView() }; Text("创建会话").bold(); Spacer() } }.disabled(busy)
+                    } label: { HStack { Spacer(); if busy { ProgressView() }; Text("创建会话").bold(); Spacer() } }
+                        .remoteAction(prominent: true).controlSize(.large)
+                        .listRowBackground(Color.clear).disabled(busy)
                 }
             }
             .navigationTitle("新建会话").navigationBarTitleDisplayMode(.inline)
@@ -101,6 +103,7 @@ struct WorkspaceBrowserView: View {
 }
 
 private struct WorkspaceDirectoryView: View {
+    @Environment(\.remoteAccent) private var remoteAccent
     @EnvironmentObject private var model: AppModel
     let path: String
     let title: String
@@ -127,7 +130,7 @@ private struct WorkspaceDirectoryView: View {
                         else { RemoteFilePreviewView(file: entry, onInsert: onInsert) }
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: entry.isDirectory ? "folder.fill" : "doc.text").foregroundStyle(entry.isDirectory ? Color.teal : Color.secondary)
+                            Image(systemName: entry.isDirectory ? "folder.fill" : "doc.text").foregroundStyle(entry.isDirectory ? remoteAccent : Color.secondary)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(entry.name)
                                 if !entry.isDirectory { Text(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)).font(.caption).foregroundStyle(.secondary) }
@@ -244,7 +247,7 @@ struct DeviceManagementView: View {
             if busy { ProgressView() }
             ForEach(Array(devices.enumerated()), id: \.offset) { _, device in
                 HStack {
-                    Image(systemName: "iphone").foregroundStyle(.teal)
+                    Image(systemName: "iphone").foregroundStyle(.tint)
                     VStack(alignment: .leading) {
                         Text(device["name"].string ?? "已配对设备").font(.headline)
                         Text(device["id"].string ?? "").font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
@@ -277,6 +280,7 @@ struct DeviceManagementView: View {
 }
 
 struct DiagnosticsView: View {
+    @Environment(\.remoteAccent) private var remoteAccent
     @EnvironmentObject private var model: AppModel
     @State private var result: JSONValue = .null
     @State private var error: String?
@@ -289,7 +293,7 @@ struct DiagnosticsView: View {
         List {
             Section {
                 Label(model.connected ? "当前电脑已连接" : "连接需要检查", systemImage: model.connected ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(model.connected ? Color.teal : Color.orange)
+                    .foregroundStyle(model.connected ? remoteAccent : Color.orange)
                 Text("报告仅包含服务状态和功能开关，不包含令牌、私钥或会话正文。")
                     .font(.caption).foregroundStyle(.secondary)
             }

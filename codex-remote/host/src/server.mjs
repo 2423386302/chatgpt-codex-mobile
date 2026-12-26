@@ -179,7 +179,7 @@ export async function createBridgeServer({ rpc, stateDir, network, pairing = new
         return reply(res, 200, await revokeDevice(target));
       }
       if (req.method === 'GET' && url.pathname === '/v1/diagnostics') {
-        return reply(res, 200, { version: '0.2.0', mode, codexReady: !!rpc.ready && !rpc.closed, workspaceEnabled: !!workspace.root, pairedDeviceCount: devices.devices.length, pendingRequests: pending.size, eventBufferCount: events.events.length, limits: FILE_LIMITS, capabilities: ['threads','models','attachments','devices','diagnostics',...(workspace.root ? ['workspace','preview','download'] : []),...(skillLibrary ? ['skills'] : []),...(gateway ? ['web','push'] : [])] });
+        return reply(res, 200, { version: '0.3.0', mode, codexReady: !!rpc.ready && !rpc.closed, workspaceEnabled: !!workspace.root, pairedDeviceCount: devices.devices.length, pendingRequests: pending.size, eventBufferCount: events.events.length, limits: FILE_LIMITS, capabilities: ['threads','models','attachments','devices','diagnostics',...(workspace.root ? ['workspace','preview','download'] : []),...(skillLibrary ? ['skills'] : []),...(gateway ? ['web','push'] : [])] });
       }
       if (req.method === 'GET' && url.pathname === '/v1/models') return reply(res, 200, sanitize(await call('model/list', { limit: 100, cursor: pagination(url), includeHidden: false })));
       if (req.method === 'POST' && url.pathname === '/v1/threads') {
