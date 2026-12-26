@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private struct ReadableSkill: Identifiable {
     let id: String
@@ -20,7 +21,8 @@ private struct ReadableSkill: Identifiable {
 struct SkillReaderView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    let onInsert: (String) -> Void
+    let onInsert: ((String) -> Void)?
+    init(onInsert: ((String) -> Void)? = nil) { self.onInsert = onInsert }
     @State private var skills: [ReadableSkill] = []
     @State private var query = ""
     @State private var category = "全部"
@@ -42,7 +44,7 @@ struct SkillReaderView: View {
         NavigationStack {
             List {
                 Section {
-                    Text("只读浏览电脑上的 SKILL.md。不会自动执行技能；只有点击插入后才将技能名放入输入框，仍需你手动发送。")
+                    Text(onInsert == nil ? "浏览电脑的技能文档。要插入草稿，请在会话中打开技能手册。" : "只读浏览电脑上的 SKILL.md。不会自动执行技能；插入草稿后仍需手动发送。")
                         .font(.caption).foregroundStyle(.secondary)
                     Picker("分类", selection: $category) { ForEach(categories, id: \.self) { Text($0).tag($0) } }
                     Toggle("只看收藏", isOn: $onlyFavorites)
@@ -53,7 +55,7 @@ struct SkillReaderView: View {
                 Section("技能 · \(visible.count)") {
                     ForEach(visible) { skill in
                         NavigationLink {
-                            SkillDetailView(skill: skill, isFavorite: favorites.contains(skill.id), onFavorite: { toggleFavorite(skill.id) }, onInsert: { text in onInsert(text); dismiss() })
+                            SkillDetailView(skill: skill, isFavorite: favorites.contains(skill.id), onFavorite: { toggleFavorite(skill.id) }, onInsert: onInsert, closeReader: { dismiss() })
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack { Text(skill.name).font(.headline); if favorites.contains(skill.id) { Image(systemName: "star.fill").foregroundStyle(.yellow) } }
@@ -93,13 +95,15 @@ private struct SkillDetailView: View {
     let skill: ReadableSkill
     let isFavorite: Bool
     let onFavorite: () -> Void
-    let onInsert: (String) -> Void
+    let onInsert: ((String) -> Void)?
+    let closeReader: () -> Void
     @State private var content = ""
     @State private var loading = false
     @State private var error: String?
     @State private var copied = false
     @State private var favorite: Bool
-    init(skill: ReadableSkill, isFavorite: Bool, onFavorite: @escaping () -> Void, onInsert: @escaping (String) -> Void) {
+    init(skill: ReadableSkill, isFavorite: Bool, onFavorite: @escaping () -> Void, onInsert: ((String) -> Void)?, closeReader: @escaping () -> Void) {
+        self.closeReader = closeReader
         self.skill = skill; self.isFavorite = isFavorite; self.onFavorite = onFavorite; self.onInsert = onInsert
         _favorite = State(initialValue: isFavorite)
     }
@@ -123,9 +127,12 @@ private struct SkillDetailView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if let text = skill.insertText {
-                Button { onInsert(text) } label: { Label("插入 \(text) 到输入框", systemImage: "text.badge.plus").frame(maxWidth: .infinity).padding(8) }
+            if let onInsert, let text = skill.insertText, !content.isEmpty {
+                Button { onInsert(text); closeReader() } label: { Label("插入 \(text) 到输入框", systemImage: "text.badge.plus").frame(maxWidth: .infinity).padding(8) }
                     .buttonStyle(.borderedProminent).padding().background(.regularMaterial)
+            } else if let text = skill.insertText, !content.isEmpty {
+                Button { UIPasteboard.general.string = text; copied = true } label: { Label("复制技能引用", systemImage: "doc.on.doc") }
+                    .buttonStyle(.borderedProminent).padding()
             }
         }
         .task { await load() }
@@ -134,5 +141,73 @@ private struct SkillDetailView: View {
         guard !loading else { return }; loading = true; error = nil; defer { loading = false }
         do { content = try await model.gatewayRequest(["v1", "skills", skill.id])["content"].string ?? "" }
         catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Explicit user selection only; neither the URL nor the content is saved or sent to the bridge.
+struct LocalSkillReader: View {
+    @State private var choosing = false
+    @State private var bodyText = ""
+    @State private var note = ""
+    @State private var reading = false
+    @State private var query = ""
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if bodyText.isEmpty {
+                    Image(systemName: "books.vertical.fill").font(.largeTitle).foregroundStyle(.teal)
+                    Text("从“文件”打开 SKILL.md").font(.title2.bold())
+                    Text("无需配对电脑。只读取你选中的 UTF-8 文本，最大 128 KiB。文档不上传、不执行，关闭此页后不再保留。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button { choosing = true } label: { Label("选择文件", systemImage: "folder") }
+                        .buttonStyle(.borderedProminent).disabled(reading)
+                    if !bodyText.isEmpty {
+                        Button {
+                            UIPasteboard.general.setItems([["public.utf8-plain-text":bodyText]], options:[.localOnly:true, .expirationDate:Date().addingTimeInterval(180)])
+                            copied = true
+                        } label: { Label(copied ? "已复制" : "复制全文", systemImage: "doc.on.doc") }.buttonStyle(.bordered)
+                    }
+                    if reading { ProgressView() }
+                }
+                if !note.isEmpty { Text(note).foregroundStyle(.secondary) }
+                if !bodyText.isEmpty {
+                    TextField("搜索正文，显示匹配行", text: $query)
+                        .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                    let lines = query.isEmpty ? bodyText : bodyText.components(separatedBy: .newlines)
+                        .filter { $0.localizedCaseInsensitiveContains(query) }.joined(separator: "\n")
+                    Text(verbatim: lines.isEmpty ? "没有匹配的内容" : lines)
+                        .font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
+                }
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle("本地技能阅读器").navigationBarTitleDisplayMode(.inline)
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { result in
+            guard case .success(let url) = result else { return }
+            bodyText = ""; note = ""; reading = true; query = ""; copied = false
+            Task {
+                defer { reading = false }
+                let value = await Task.detached(priority: .userInitiated) { () -> String? in
+                    guard url.lastPathComponent.lowercased() == "skill.md" else { return nil }
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    do {
+                        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                        guard info.isRegularFile == true, info.isSymbolicLink != true,
+                              (info.fileSize ?? 0) <= 131072 else { return nil }
+                        let handle = try FileHandle(forReadingFrom: url)
+                        defer { try? handle.close() }
+                        guard let bytes = try handle.read(upToCount: 131073), !bytes.isEmpty, bytes.count <= 131072,
+                              !bytes.contains(0) else { return nil }
+                        return String(data: bytes, encoding: .utf8)
+                    } catch { return nil }
+                }.value
+                if let value { bodyText = value; note = "SKILL.md · 仅在本机阅读" }
+                else { note = "未能读取。请选择名为 SKILL.md、非空且不超过 128 KiB 的 UTF-8 文档。" }
+            }
+        }
     }
 }

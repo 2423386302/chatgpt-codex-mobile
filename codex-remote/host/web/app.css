@@ -20,3 +20,11 @@ aside{resize:horizontal;width:300px;min-width:215px;max-width:44vw;overflow:auto
 #toast{position:fixed;bottom:12vh;left:50%;transform:translateX(-50%);background:#243431;color:white;box-shadow:0 4px 25px #0002;border-radius:14px;padding:12px 20px;width:max-content;max-width:90%;overflow-wrap:anywhere;z-index:5}
 @media(max-width:740px){body{padding-inline:10px}#pane{display:block}aside{position:static;width:100%;max-width:none;max-height:none;resize:none}#pane:not(.detail) article,#pane.detail aside{display:none}#back{display:block}article{padding:12px}#welcome,#prefs{margin:5px auto;padding:16px}header{padding:11px 3px}}
 #shelf img{width:auto;max-width:100%;height:auto}.hint{font-size:12px;color:var(--muted)}
+:root[data-accent=blue]{--accent:#3377d1;--wash:#3384d31a}
+:root[data-accent=violet]{--accent:#9461d8;--wash:#9357da1a}
+:root[data-accent=amber]{--accent:#b47413;--wash:#b474131a}
+:root[data-font=compact] body{font-size:15px}
+:root[data-font=large] body{font-size:19px}
+:root[data-density=compact] .message,:root[data-density=compact] .entry{padding:6px 9px;margin:4px 0}
+:root[data-density=compact] aside,:root[data-density=compact] article{padding:10px}
+

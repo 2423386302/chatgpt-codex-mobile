@@ -28,6 +28,11 @@ struct HostListView: View {
                     }.padding(.vertical, 8)
                 }
 
+                Section {
+                    NavigationLink { LocalSkillReader() } label: {
+                        Label("本地技能阅读器", systemImage: "books.vertical")
+                    }
+                } footer: { Text("无需配对，直接打开 iPhone 或 iPad 上的 SKILL.md。") }
                 Section("我的电脑") {
                     if model.hosts.isEmpty {
                         VStack(spacing: 12) {
@@ -194,6 +199,9 @@ struct ThreadListView: View {
     @State private var showSettings = false
     @State private var showNewThread = false
     @State private var showWorkspace = false
+    @State private var showBooks = false
+    @AppStorage("remote.sidebarWidth") private var preferredWidth = 320.0
+    @GestureState private var drag: CGFloat = 0
     @State private var navigateCreated = false
     @State private var selectedThread: RemoteThread?
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -207,8 +215,16 @@ struct ThreadListView: View {
         Group {
             if sizeClass == .regular {
                 HStack(spacing: 0) {
-                    threadList.frame(minWidth: 290, idealWidth: 340, maxWidth: 380)
-                    Divider()
+                    threadList.frame(width: min(420, max(230, CGFloat(preferredWidth) + drag)))
+                    ZStack {
+                        Divider()
+                        Capsule().fill(Color.secondary.opacity(0.6)).frame(width: 4, height: 40)
+                    }
+                    .frame(width: 16).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                        .updating($drag) { value, state, _ in state = value.translation.width }
+                        .onEnded { value in preferredWidth = min(420, max(230, preferredWidth + Double(value.translation.width))) })
+                    .accessibilityLabel("拖动调节会话栏宽度")
                     if let selectedThread { ConversationView(thread: selectedThread).id(selectedThread.id) }
                     else {
                         VStack(spacing: 14) {
@@ -237,6 +253,9 @@ struct ThreadListView: View {
                     Label("有 \(model.requests.count) 个待处理请求，请打开对应会话。", systemImage: "hand.raised.fill")
                         .font(.subheadline).foregroundStyle(.orange)
                 }
+            }
+            Section {
+                Button { showBooks = true } label: { Label("技能阅读器", systemImage: "books.vertical") }
             }
             Section("会话") {
                 ForEach(filtered) { thread in
@@ -268,6 +287,7 @@ struct ThreadListView: View {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("电脑设置")
             }
         }
+        .sheet(isPresented: $showBooks) { SkillReaderView() }
         .sheet(isPresented: $showWorkspace) { WorkspaceBrowserView() }
         .sheet(isPresented: $showNewThread) { NewThreadView { thread in selectedThread = thread; if sizeClass != .regular { navigateCreated = true } } }
         .navigationDestination(isPresented: $navigateCreated) { if let selectedThread { ConversationView(thread: selectedThread) } }

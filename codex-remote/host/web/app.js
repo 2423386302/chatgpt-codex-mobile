@@ -55,6 +55,7 @@ function page(section) {
   for (const id of ['home','files','skills','settings']) $(id).setAttribute('aria-current',String(id===section || (id==='home' && section==='pane') || (id==='settings' && section==='prefs')));
 }
 let selected = '', current = '', cursor = 0, next, older, lastRequests = '', taking = false;
+let draining = true;
 let chatEpoch = 0, readEpoch = 0, listEpoch = 0, shelfEpoch = 0, threads = [], polls = 0, lastMessage;
 const drafts = new Map();
 function control(active) {
@@ -154,7 +155,8 @@ async function poll() {
   try {
     const epoch = chatEpoch, first = cursor === 0, data = await api('/events?after=' + cursor);
     cursor = data.cursor; $('state').textContent = '在线';
-    const initial = first || epoch !== chatEpoch;
+    const initial = first || draining || epoch !== chatEpoch;
+    draining = data.events.length >= 200 && draining;
     let refresh = false;
     for (const evt of data.events) {
       const p = evt.params;
@@ -175,7 +177,7 @@ async function poll() {
     if (++polls % 20 === 0 && !selected && threads.length <= 50) await loadList();
   } catch (error) {
     if (['BRIDGE_RESTARTED','EVENTS_EXPIRED'].includes(error.code)) {
-      cursor = 0; control(false); lastRequests = ''; $('pending').replaceChildren();
+      cursor = 0; draining = true; control(false); lastRequests = ''; $('pending').replaceChildren();
       if (selected) await historyPage().catch(() => {});
     }
     $('state').textContent = '重连中'; delay = 5000;
@@ -257,7 +259,7 @@ async function shelf(kind, path='') {
         const detail = ui('div');
         detail.append(btn('‹ 返回列表', () => shelf(kind,path)),ui('h2',entry.name));
         if (kind === 'skills') {
-          if (/^[\w.:-]+$/.test(entry.name)) detail.append(btn('插入技能',() => insert('$' + entry.name)));
+          if (item.insertText) detail.append(btn('插入技能',() => insert(item.insertText)));
           detail.append(btn('复制全文',() => navigator.clipboard.writeText(item.content)),ui('pre',item.content));
         } else {
           detail.append(btn('复制路径',() => navigator.clipboard.writeText(entry.path)),
@@ -334,5 +336,16 @@ $('logout').onclick = run(async () => {
 if (token) {
   $('welcome').hidden = true; $('desk').hidden = false; page('pane');
   loadList().catch(err => notice(err.message)); poll();
+  const applyStyle = async () => {
+    if (document.hidden || !token) return;
+    try {
+      const prefs = await api('/appearance');
+      const el = document.documentElement;
+      el.dataset.accent = prefs.accent || 'teal';
+      el.dataset.font = prefs.textSize || 'standard';
+      el.dataset.density = prefs.density || 'regular';
+      document.querySelector('header strong').textContent = prefs.title || 'ChatGPT Remote';
+    } catch { /* cosmetic: no interruption of an active chat */ }
+  };
+  applyStyle(); setInterval(applyStyle,15000);
 }
-

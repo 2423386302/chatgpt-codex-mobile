@@ -33,6 +33,17 @@ const policy = "default-src 'none'; base-uri 'none'; script-src 'self'; style-sr
 export function createGateway({ stateDir, origin, addons, deliver = fetch }) {
   const data = new Map([...files].map(([route,[file,type]]) =>
     [route, { bytes: readFileSync(new URL('../web/' + file, import.meta.url)), type }]));
+  function appearance() {
+    try {
+      const raw = readFileSync(new URL('../web/appearance.json', import.meta.url),'utf8');
+      const value = JSON.parse(raw.replace(/^\uFEFF/,''));
+      const pick = (choices, key) => choices.includes(value[key]) ? value[key] : choices[0];
+      return { accent:pick(['teal','blue','violet','amber'],'accent'),
+        textSize:pick(['standard','compact','large'],'textSize'),
+        density:pick(['regular','compact'],'density'),
+        title:typeof value.title === 'string' ? value.title.trim().slice(0,48) : '' };
+    } catch { return {}; }
+  }
   const filepath = join(stateDir, 'webpush.json');
   let state;
   const inFlight = new Set();
@@ -84,6 +95,7 @@ export function createGateway({ stateDir, origin, addons, deliver = fetch }) {
       res.end(file.bytes); return true;
     },
     async push(method, path, device, body) {
+      if (method === 'GET' && path === '/v1/appearance') return appearance();
       if (!addons || !origin.startsWith('https:')) throw new HttpError(503, 'PUSH_DISABLED', '需要 HTTPS 和主机扩展包。');
       init();
       const id = device.id;

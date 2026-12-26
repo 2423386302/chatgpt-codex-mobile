@@ -171,7 +171,7 @@ export async function createBridgeServer({ rpc, stateDir, network, pairing = new
       }
       const device = devices.authenticate(req.headers.authorization);
       limiter.check(`device:${device.id}`, 240);
-      if (url.pathname.startsWith('/v1/push') && gateway) return reply(res, 200, await gateway.push(req.method, url.pathname, device, await readJSON(req)));
+      if ((url.pathname.startsWith('/v1/push') || url.pathname === '/v1/appearance') && gateway) return reply(res, 200, await gateway.push(req.method, url.pathname, device, await readJSON(req)));
       if (req.method === 'GET' && url.pathname === '/v1/devices') return reply(res, 200, { devices: devices.devices.map(({ id, name, createdAt }) => ({ id, name, createdAt, current: id === device.id })) });
       const deviceRoute = /^\/v1\/devices\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
       if (req.method === 'DELETE' && deviceRoute) {
