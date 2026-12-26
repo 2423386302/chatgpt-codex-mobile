@@ -191,7 +191,7 @@ final class AppModel: ObservableObject {
             guard expected == epoch, conversation == conversationEpoch else { return }
             controlledThreads.insert(threadID)
             await loadHistory()
-        } catch { if expected == epoch, !isCancellation(error) { report(error) } }
+        } catch { if expected == epoch, !isCancellation(error) { handleThreadOperationError(error, threadID: threadID) } }
     }
 
     func send(_ text: String) async -> Bool {
@@ -209,7 +209,7 @@ final class AppModel: ObservableObject {
             // Events own the message IDs. Refresh recovers a user message if the bridge emitted it before the response.
             await loadHistory()
             return true
-        } catch { if expected == epoch, !isCancellation(error) { report(error) }; return false }
+        } catch { if expected == epoch, !isCancellation(error) { handleThreadOperationError(error, threadID: threadID) }; return false }
     }
 
     func interrupt() async {
@@ -222,7 +222,7 @@ final class AppModel: ObservableObject {
             _ = try await api.request(["v1", "threads", threadID, "interrupt"], method: "POST", body: .object(["turnId": .string(turnID)]))
             // Do not pretend the process has stopped until its completion event/history confirms it.
             if expected == epoch { await loadHistory() }
-        } catch { if expected == epoch, !isCancellation(error) { report(error) } }
+        } catch { if expected == epoch, !isCancellation(error) { handleThreadOperationError(error, threadID: threadID) } }
     }
 
     func answer(_ request: PendingRequest, result: JSONValue) async throws {
@@ -335,6 +335,18 @@ final class AppModel: ObservableObject {
             if let message = params["error"]["message"].string, !params["willRetry"].bool { errorMessage = message }
         default: break
         }
+    }
+
+    private func handleThreadOperationError(_ error: Error, threadID: String) {
+        guard let remote = error as? RemoteError, remote.code == "TAKEOVER_REQUIRED" else {
+            report(error)
+            return
+        }
+        controlledThreads.remove(threadID)
+        requests.removeAll { $0.threadID == threadID }
+        if activeThreadID == threadID { activeTurnID = nil }
+        errorMessage = "此会话的控制权已失效或已被另一台设备接管。请先停止其他设备上的同一会话，再点击“接管此会话”。未发送的草稿已保留。"
+        // Never automatically retry the operation or reclaim another device's ownership.
     }
 
     func report(_ error: Error) { if !isCancellation(error) { errorMessage = error.localizedDescription } }

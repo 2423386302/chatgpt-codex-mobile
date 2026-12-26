@@ -17,7 +17,9 @@ concurrency:
 jobs:
   unsigned-ipa:
     name: Validate and build unsigned iPhone app
-    runs-on: macos-latest
+    # Use the standard Intel pool when the arm64 macOS pool is capacity constrained.
+    # Xcode still cross-compiles the requested iphoneos arm64 application.
+    runs-on: macos-15-intel
     timeout-minutes: 25
     defaults:
       run:

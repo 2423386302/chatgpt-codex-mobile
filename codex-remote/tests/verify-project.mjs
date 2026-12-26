@@ -151,7 +151,7 @@ assert.match(buildScript, /SHA256SUMS\.txt/);
 
 const workflow = text('.github/workflows/codex-remote-ipa.yml', repository);
 assert.match(workflow, /workflow_dispatch:/);
-assert.match(workflow, /runs-on:\s*macos-latest/);
+assert.match(workflow, /runs-on:\s*macos-15-intel\b/);
 assert.match(workflow, /timeout-minutes:\s*25\b/);
 assert.match(workflow, /permissions:\s*\n\s+contents:\s*read\b/);
 assert.match(workflow, /node --test codex-remote\/host\/test\/\*\.test\.mjs/);
