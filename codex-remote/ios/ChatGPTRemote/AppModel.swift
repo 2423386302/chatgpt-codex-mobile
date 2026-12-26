@@ -149,7 +149,11 @@ final class AppModel: ObservableObject {
             let turns = Array(reply["data"].array.reversed())
             let page = turns.flatMap { turn -> [ChatEntry] in
                 guard let id = turn["id"].string else { return [] }
-                return turn["items"].array.compactMap { ChatEntry($0, turnID: id) }
+                return turn["items"].array.compactMap { value -> ChatEntry? in
+                    guard var entry = ChatEntry(value, turnID: id) else { return nil }
+                    if entry.status.isEmpty { entry.status = turn["status"].string ?? "" }
+                    return entry
+                }
             }
             snapshotItemIDs.formUnion(page.map(\.id))
             if more {
@@ -159,7 +163,8 @@ final class AppModel: ObservableObject {
                 // Keep live deltas already received while a history request was in flight.
                 let existing = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
                 var reconciled = page.map { entry -> ChatEntry in
-                    if let live = existing[entry.id], live.kind == .assistant, live.text.count > entry.text.count { return live }
+                    if entry.status == "inProgress", let live = existing[entry.id], live.kind == .assistant,
+                       live.status != "completed", live.text.count > entry.text.count { return live }
                     return entry
                 }
                 let returned = Set(reconciled.map(\.id))
@@ -307,10 +312,10 @@ final class AppModel: ObservableObject {
             for index in entries.indices where entries[index].turnID == turnID && entries[index].status == "inProgress" { entries[index].status = state }
             if let message = params["turn"]["error"]["message"].string { errorMessage = message }
         case "item/started", "item/completed":
-            guard let entry = ChatEntry(params["item"], turnID: turnID) else { return }
+            guard var entry = ChatEntry(params["item"], turnID: turnID) else { return }
+            if entry.status.isEmpty { entry.status = method == "item/completed" ? "completed" : "inProgress" }
             if let index = entries.firstIndex(where: { $0.id == entry.id }) {
                 if method == "item/started", snapshotItemIDs.contains(entry.id) { return }
-                if entry.kind == .assistant, entry.text.count < entries[index].text.count { needsHistoryRefresh = true; return }
                 entries[index] = entry
             }
             else { entries.append(entry) }
