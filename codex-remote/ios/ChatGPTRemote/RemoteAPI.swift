@@ -1,13 +1,12 @@
 import Foundation
 
 private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
-    let origin: GatewayOrigin
-    init(origin: GatewayOrigin) { self.origin = origin }
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        // Never forward the paired device's bearer credential to a different Origin.
-        completionHandler(request.url.map(origin.admits) == true ? request : nil)
+        // The host protocol has no redirects. Reject every 3xx, including same-Origin,
+        // so a reverse-proxy login page can never silently replace a protected API route.
+        completionHandler(nil)
     }
 }
 
@@ -24,7 +23,7 @@ final class RemoteAPI {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 35
         configuration.timeoutIntervalForResource = 60
-        session = URLSession(configuration: configuration, delegate: RedirectGuard(origin: origin), delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: RedirectGuard(), delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
@@ -53,10 +52,16 @@ final class RemoteAPI {
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse, let finalURL = response.url, origin.admits(finalURL) else { throw invalidURL() }
         guard data.count <= 16 * 1024 * 1024 else { throw RemoteError(code: "RESPONSE_TOO_LARGE", message: "电脑返回的数据过大，请减少历史记录范围。") }
-        let decoded = (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null
+        let decoded = try? JSONDecoder().decode(JSONValue.self, from: data)
         guard (200...299).contains(response.statusCode) else {
-            let message = decoded["error"]["message"].string ?? "电脑连接失败（HTTP \(response.statusCode)）。"
-            throw RemoteError(code: decoded["error"]["code"].string ?? "HTTP_\(response.statusCode)", message: message)
+            let errorBody = decoded ?? .null
+            let message = errorBody["error"]["message"].string ?? "电脑连接失败（HTTP \(response.statusCode)）。"
+            throw RemoteError(code: errorBody["error"]["code"].string ?? "HTTP_\(response.statusCode)", message: message)
+        }
+        // Every successful host endpoint, including device revocation, returns a JSON object.
+        // Empty bodies, JSON null/scalars and HTML proxy login pages are protocol errors.
+        guard let decoded, case .object = decoded else {
+            throw RemoteError(code: "INVALID_RESPONSE", message: "电脑没有返回有效的 JSON API 响应。请检查网关地址及反向代理配置。")
         }
         return decoded
     }

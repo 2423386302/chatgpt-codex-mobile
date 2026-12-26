@@ -1,6 +1,6 @@
 # ChatGPT Remote
 
-Private build repository for an unofficial iPhone/iPad companion to local Codex sessions.
+Build repository for an unofficial iPhone/iPad companion to local Codex sessions.
 
 - [中文使用说明、启动方法与能力边界](codex-remote/README.md)
 - [来源与修改声明](codex-remote/NOTICE.md)
