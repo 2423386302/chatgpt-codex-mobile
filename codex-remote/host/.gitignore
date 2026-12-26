@@ -1,0 +1,6 @@
+.state/
+*.pem
+*.key
+*.p12
+.env
+coverage/

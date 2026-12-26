@@ -1,0 +1,4 @@
+.backups/
+xcuserdata/
+*.xcuserstate
+DerivedData/

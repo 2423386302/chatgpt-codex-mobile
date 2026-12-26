@@ -1,0 +1,11 @@
+dist/
+build/
+.state/
+**/.state/
+.backups/
+*.pem
+*.p12
+*.mobileprovision
+*.log
+.DS_Store
+xcuserdata/

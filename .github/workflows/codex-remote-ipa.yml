@@ -1,0 +1,128 @@
+name: ChatGPT Remote - unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'codex-remote/**'
+      - '.github/workflows/codex-remote-ipa.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-remote-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unsigned-ipa:
+    name: Validate and build unsigned iPhone app
+    runs-on: macos-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the requested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - name: Record the actual build toolchain
+        run: |
+          set -euo pipefail
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          node --version
+          python3 --version
+      - name: Check source contracts and run host tests
+        run: |
+          set -euo pipefail
+          node codex-remote/tests/verify-project.mjs
+          node --test codex-remote/host/test/*.test.mjs
+      - name: Compile and execute native origin and model checks
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 \
+            codex-remote/ios/ChatGPTRemote/GatewayOrigin.swift \
+            codex-remote/ios/ChatGPTRemote/Models.swift \
+            codex-remote/tests/ios-model-smoke.swift \
+            -o "$RUNNER_TEMP/codex-remote-ios-model-smoke"
+          "$RUNNER_TEMP/codex-remote-ios-model-smoke"
+      - name: Build the unsigned IPA
+        run: bash codex-remote/scripts/build-ipa.sh
+      - name: Verify the IPA checksum
+        working-directory: codex-remote/dist
+        run: |
+          set -euo pipefail
+          test -s ChatGPT-Remote-unsigned.ipa
+          test -s SHA256SUMS.txt
+          shasum -a 256 --check SHA256SUMS.txt
+      - name: Package the companion host source without local state
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          root = Path.cwd()
+          host = root / 'codex-remote' / 'host'
+          target = root / 'codex-remote' / 'dist' / 'ChatGPT-Remote-host.zip'
+          excluded = {'.state', '.backups', 'node_modules', '.git', '__pycache__', '.DS_Store', 'coverage'}
+          files = []
+          for file in sorted(host.rglob('*')):
+              relative = file.relative_to(host)
+              if any(part in excluded or part == '.env' or part.startswith('.env.') for part in relative.parts) or file.suffix.lower() in {'.pem', '.key', '.p12', '.pfx'}:
+                  continue
+              if file.is_symlink():
+                  raise SystemExit(f'Refusing to package symlink: {relative}')
+              if file.is_file():
+                  files.append(file)
+          for relative in ('LICENSE', 'codex-remote/LICENSE', 'codex-remote/NOTICE.md', 'codex-remote/README.md', 'codex-remote/README.en.md', 'codex-remote/Start-Host.ps1', 'codex-remote/Start-Host.cmd'):
+              file = root / relative
+              if file.is_file() and not file.is_symlink():
+                  files.append(file)
+          if not files or not (host / 'src' / 'main.mjs').is_file():
+              raise SystemExit('Host source entry point is missing')
+          with ZipFile(target, 'w', compression=ZIP_DEFLATED) as archive:
+              for file in files:
+                  archive.write(file, file.relative_to(root).as_posix())
+          checksum = target.with_suffix('.zip.sha256')
+          checksum.write_text(f'{sha256(target.read_bytes()).hexdigest()}  {target.name}\n', encoding='ascii')
+          print(f'Packaged {len(files)} source/documentation files: {target.name}')
+          PY
+      - name: Upload the unsigned IPA and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChatGPT-Remote-unsigned
+          path: |
+            codex-remote/dist/ChatGPT-Remote-unsigned.ipa
+            codex-remote/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload the companion host source
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChatGPT-Remote-host
+          path: |
+            codex-remote/dist/ChatGPT-Remote-host.zip
+            codex-remote/dist/ChatGPT-Remote-host.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Explain the produced artifacts
+        run: |
+          {
+            echo '## ChatGPT Remote build'
+            echo '- The IPA is unsigned. Sign it with your own Apple account or certificate before installing.'
+            echo '- This job did not publish a release or access Apple signing secrets.'
+            echo '- The host archive contains source only; pairing state and local credentials are excluded.'
+            echo '- Passing this build is not a real-device or live-desktop-session acceptance test.'
+          } >> "$GITHUB_STEP_SUMMARY"
