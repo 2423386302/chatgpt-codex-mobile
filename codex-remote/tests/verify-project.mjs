@@ -146,6 +146,12 @@ assert.notEqual(parsed.info.NSAppTransportSecurity?.NSAllowsArbitraryLoads, true
 const buildScript = text('scripts/build-ipa.sh');
 assert.match(buildScript, /\bxcodebuild\b/, 'IPA packaging must compile an actual native target');
 assert.match(buildScript, /CODE_SIGNING_ALLOWED=NO/, 'The requested artifact must not require signing secrets');
+
+// lipo's -verify_arch consumes following architecture names. Put the input
+// executable first, otherwise its pathname is interpreted as an architecture.
+assert.match(buildScript, /^\s*xcrun\s+lipo\s+"\$APP\/\$EXECUTABLE"\s+-verify_arch\s+arm64\s*$/m,
+  'lipo must receive the app executable before -verify_arch arm64');
+
 assert.match(buildScript, /ChatGPT-Remote-unsigned\.ipa/);
 assert.match(buildScript, /SHA256SUMS\.txt/);
 

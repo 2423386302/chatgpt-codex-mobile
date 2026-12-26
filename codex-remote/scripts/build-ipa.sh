@@ -33,7 +33,7 @@ APP="$BUILD/DerivedData/Build/Products/Release-iphoneos/ChatGPTRemote.app"
 EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")"
 [[ -n "$EXECUTABLE" && "$EXECUTABLE" != */* && -x "$APP/$EXECUTABLE" ]] || { echo 'Missing app executable' >&2; exit 1; }
 file "$APP/$EXECUTABLE"
-xcrun lipo -verify_arch arm64 "$APP/$EXECUTABLE"
+xcrun lipo "$APP/$EXECUTABLE" -verify_arch arm64
 [[ ! -e "$APP/embedded.mobileprovision" ]] || { echo 'Unexpected signing profile' >&2; exit 1; }
 
 mkdir "$BUILD/Payload"
