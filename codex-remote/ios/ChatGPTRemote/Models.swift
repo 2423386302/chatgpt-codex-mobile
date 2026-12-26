@@ -150,3 +150,28 @@ struct RemoteError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
+
+struct RemoteAttachment: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let mime: String
+    let kind: String
+    init?(_ value: JSONValue) {
+        guard let id = value["id"].string else { return nil }
+        self.id = id; name = value["name"].string ?? "附件"
+        mime = value["mime"].string ?? "application/octet-stream"; kind = value["kind"].string ?? "text"
+    }
+}
+
+struct RemoteFileEntry: Identifiable {
+    let path: String
+    let name: String
+    let isDirectory: Bool
+    let size: Int64
+    var id: String { path }
+    init?(_ value: JSONValue) {
+        guard let path = value["path"].string, let name = value["name"].string else { return nil }
+        self.path = path; self.name = name
+        isDirectory = value["type"].string == "directory"; size = value["size"].int64 ?? 0
+    }
+}

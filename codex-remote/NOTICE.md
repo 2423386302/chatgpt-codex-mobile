@@ -10,3 +10,5 @@
 
 本项目不是 OpenAI、ChatGPT、Codex 或 DSH 官方产品。名称用于说明兼容目标，不表示官方授权或关联。
 本版本未移植 DSH 的 Android、iroh、APNs、插件系统或全部远程通道；也不包含普通 ChatGPT 云端聊天协议。
+
+0.2.0 追加技能阅读器、Web 客户端、配对二维码、工作区与诊断。电脑端发行包中 host/addons 附带由锁文件安装的 qrcode-generator 2.0.4、web-push 4.0.0 及所需 JavaScript 依赖，许可证保留在对应包内。

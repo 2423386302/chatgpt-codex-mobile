@@ -18,15 +18,18 @@ final class AppModel: ObservableObject {
     @Published private(set) var activeTurnID: String?
     @Published private(set) var controlledThreads: Set<String> = []
     @Published var errorMessage: String?
+    @Published private(set) var hostReachability: [UUID: Bool] = [:]
 
     private var api: RemoteAPI?
     private var pollTask: Task<Void, Never>?
     private var cursor: Int64 = 0
+    private var replayDraining = true
     private var epoch = UUID()
     private var conversationEpoch = UUID()
     private var foreground = true
     private var snapshotItemIDs: Set<String> = []
     private var needsHistoryRefresh = false
+    private var drafts: [String: String] = [:]
     private let storageKey = "chatgpt-remote.hosts.v1"
 
     init() {
@@ -85,7 +88,7 @@ final class AppModel: ObservableObject {
         epoch = UUID(); conversationEpoch = UUID()
         pollTask?.cancel(); pollTask = nil
         api?.cancel(); api = nil
-        currentHost = nil; connected = false; cursor = 0
+        currentHost = nil; connected = false; cursor = 0; replayDraining = true; drafts = [:]
         threads = []; entries = []; requests = []
         activeThreadID = nil; activeTurnID = nil; controlledThreads = []
         threadCursor = nil; historyCursor = nil
@@ -194,15 +197,18 @@ final class AppModel: ObservableObject {
         } catch { if expected == epoch, !isCancellation(error) { handleThreadOperationError(error, threadID: threadID) } }
     }
 
-    func send(_ text: String) async -> Bool {
+    func send(_ text: String, attachments: [String] = [], selectedModel: String? = nil) async -> Bool {
         guard let api, let threadID = activeThreadID, controlledThreads.contains(threadID), !working, activeTurnID == nil else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         let expected = epoch; let conversation = conversationEpoch
         working = true
         defer { if expected == epoch { working = false } }
         do {
-            let reply = try await api.request(["v1", "threads", threadID, "turns"], method: "POST", body: .object(["text": .string(trimmed)]))
+            var body: [String: JSONValue] = ["text": .string(trimmed)]
+            if !attachments.isEmpty { body["attachments"] = .array(attachments.map(JSONValue.string)) }
+            if let selectedModel, !selectedModel.isEmpty { body["model"] = .string(selectedModel) }
+            let reply = try await api.request(["v1", "threads", threadID, "turns"], method: "POST", body: .object(body))
             guard expected == epoch, conversation == conversationEpoch else { return false }
             let turn = reply["turn"]
             activeTurnID = turn["id"].string
@@ -247,6 +253,68 @@ final class AppModel: ObservableObject {
         hosts.removeAll { $0.id == host.id }; saveHosts()
     }
 
+    func draft(for threadID: String) -> String { drafts[threadID] ?? "" }
+    func saveDraft(_ text: String, threadID: String) { drafts[threadID] = text }
+
+    func gatewayRequest(_ path: [String], method: String = "GET", query: [String: String] = [:], body: JSONValue? = nil) async throws -> JSONValue {
+        guard let api else { throw RemoteError(code: "NOT_CONNECTED", message: "请先连接一台电脑。") }
+        let expected = epoch
+        let result = try await api.request(path, method: method, query: query, body: body)
+        guard expected == epoch else { throw CancellationError() }
+        return result
+    }
+
+    func createThread(cwd: String, model: String) async throws -> RemoteThread {
+        var body: [String: JSONValue] = [:]
+        if !cwd.isEmpty { body["cwd"] = .string(cwd) }
+        if !model.isEmpty { body["model"] = .string(model) }
+        let result = try await gatewayRequest(["v1", "threads"], method: "POST", body: .object(body))
+        guard let thread = RemoteThread(result["thread"]) else { throw RemoteError(code: "INVALID_RESPONSE", message: "新建会话响应无效。") }
+        controlledThreads.insert(thread.id)
+        threads.removeAll { $0.id == thread.id }; threads.insert(thread, at: 0)
+        return thread
+    }
+
+    func uploadAttachment(data: Data, name: String, mime: String) async throws -> RemoteAttachment {
+        let limit = mime.hasPrefix("image/") ? 8 * 1024 * 1024 : 64 * 1024
+        guard !data.isEmpty, data.count <= limit else { throw RemoteError(code: "ATTACHMENT_SIZE", message: "附件过大或为空：图片最多 8 MB，文本最多 64 KB。") }
+        let result = try await gatewayRequest(["v1", "attachments"], method: "POST", body: .object([
+            "name": .string(name), "mime": .string(mime), "base64": .string(data.base64EncodedString())
+        ]))
+        guard let value = RemoteAttachment(result) else { throw RemoteError(code: "INVALID_RESPONSE", message: "附件上传响应无效。") }
+        return value
+    }
+
+    func downloadFile(path: String, name: String) async throws -> URL {
+        guard let api else { throw RemoteError(code: "NOT_CONNECTED", message: "请先连接电脑。") }
+        let expected = epoch
+        let data = try await api.downloadFile(path: path)
+        guard expected == epoch else { throw CancellationError() }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RemoteShare-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let filename = (name as NSString).lastPathComponent
+        let url = directory.appendingPathComponent(filename.isEmpty ? "download" : filename)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    func probeHosts() async {
+        guard foreground else { return }
+        let profiles = hosts
+        await withTaskGroup(of: (UUID, Bool).self) { group in
+            for host in profiles {
+                group.addTask {
+                    guard let origin = GatewayOrigin(rootInput: host.origin) else { return (host.id, false) }
+                    let client = RemoteAPI(origin: origin, timeout: 5)
+                    defer { client.cancel() }
+                    do { _ = try await client.request(["health"]); return (host.id, true) }
+                    catch { return (host.id, false) }
+                }
+            }
+            for await (id, reachable) in group { if hosts.contains(where: { $0.id == id }) { hostReachability[id] = reachable } }
+        }
+    }
+
     private func saveHosts() {
         if let data = try? JSONEncoder().encode(hosts) { UserDefaults.standard.set(data, forKey: storageKey) }
     }
@@ -270,11 +338,19 @@ final class AppModel: ObservableObject {
     private func pollOnce(expected: UUID) async -> Bool {
         guard let api else { return false }
         do {
+            let replaying = replayDraining || cursor == 0
             let reply = try await api.request(["v1", "events"], query: ["after": String(cursor)])
             guard expected == epoch, !Task.isCancelled else { return false }
-            for event in reply["events"].array { apply(event) }
+            for event in reply["events"].array { apply(event, notify: !replaying) }
             if let value = reply["cursor"].int64 { cursor = value }
+            let oldRequests = Set(requests.map(\.id))
             requests = reply["requests"].array.compactMap(PendingRequest.init)
+            if !replaying {
+                for request in requests where !oldRequests.contains(request.id) {
+                    RemoteAlerts.post(request.isQuestion ? "input" : "approval")
+                }
+            }
+            if replaying && reply["events"].array.count < 200 { replayDraining = false }
             connected = true; connectionNote = "已连接 · 本地 Codex"
             if needsHistoryRefresh, !loadingHistory {
                 needsHistoryRefresh = false
@@ -285,7 +361,7 @@ final class AppModel: ObservableObject {
             guard expected == epoch, !isCancellation(error) else { return false }
             connected = false
             if let remote = error as? RemoteError, ["EVENTS_EXPIRED", "BRIDGE_RESTARTED"].contains(remote.code) {
-                cursor = 0; requests = []
+                cursor = 0; replayDraining = true; requests = []
                 if remote.code == "BRIDGE_RESTARTED" { controlledThreads = []; activeTurnID = nil }
                 connectionNote = "事件已更新 · 正在重载会话"
                 await loadHistory()
@@ -297,11 +373,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func apply(_ event: JSONValue) {
+    private func apply(_ event: JSONValue, notify: Bool) {
         guard let method = event["method"].string, !method.lowercased().contains("reasoning") else { return }
         if method == "bridge/refreshRequired" { needsHistoryRefresh = true; return }
         let params = event["params"]
         let thread = params["threadId"].string ?? params["thread"]["id"].string
+        // Notifications belong to controlled work, not to the currently open conversation.
+        // UI updates below still remain scoped to the visible thread.
+        if notify, let thread, controlledThreads.contains(thread) {
+            if method == "turn/completed" {
+                let status = params["turn"]["status"].string ?? "completed"
+                RemoteAlerts.post(["failed", "interrupted"].contains(status) ? status : "completed")
+            } else if method == "error", !params["willRetry"].bool {
+                RemoteAlerts.post("error")
+            }
+        }
         guard thread == activeThreadID, activeThreadID != nil else { return }
         let turnID = params["turnId"].string ?? params["turn"]["id"].string ?? activeTurnID ?? "unknown"
         switch method {
@@ -332,7 +418,9 @@ final class AppModel: ObservableObject {
             if snapshotItemIDs.contains(id) { needsHistoryRefresh = true; return }
             entries[index].detail = String((entries[index].detail + delta).suffix(30_000))
         case "error":
-            if let message = params["error"]["message"].string, !params["willRetry"].bool { errorMessage = message }
+            if let message = params["error"]["message"].string, !params["willRetry"].bool {
+                errorMessage = message
+            }
         default: break
         }
     }

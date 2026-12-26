@@ -15,14 +15,14 @@ final class RemoteAPI {
     private let token: String?
     private let session: URLSession
 
-    init(origin: GatewayOrigin, token: String? = nil) {
+    init(origin: GatewayOrigin, token: String? = nil, timeout: TimeInterval = 35) {
         self.origin = origin; self.token = token
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 35
-        configuration.timeoutIntervalForResource = 60
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = max(timeout, 60)
         session = URLSession(configuration: configuration, delegate: RedirectGuard(), delegateQueue: nil)
     }
 
@@ -64,6 +64,23 @@ final class RemoteAPI {
             throw RemoteError(code: "INVALID_RESPONSE", message: "电脑没有返回有效的 JSON API 响应。请检查网关地址及反向代理配置。")
         }
         return decoded
+    }
+
+    func downloadFile(path: String) async throws -> Data {
+        var components = URLComponents(url: origin.rootURL.appendingPathComponent("v1/files/download"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components.url, origin.admits(url) else { throw invalidURL() }
+        var request = URLRequest(url: url)
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard let response = response as? HTTPURLResponse, let final = response.url, origin.admits(final) else { throw invalidURL() }
+        guard (200...299).contains(response.statusCode) else {
+            let decoded = (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null
+            throw RemoteError(code: decoded["error"]["code"].string ?? "DOWNLOAD_FAILED", message: decoded["error"]["message"].string ?? "下载失败（HTTP \(response.statusCode)）")
+        }
+        guard data.count <= 32 * 1024 * 1024 else { throw RemoteError(code: "DOWNLOAD_SIZE", message: "文件超过 32 MB 的分享限制。") }
+        return data
     }
 
     private func invalidURL() -> RemoteError { RemoteError(code: "ORIGIN_REJECTED", message: "已阻止不属于当前电脑的地址或重定向。") }

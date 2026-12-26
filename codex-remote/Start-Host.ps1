@@ -5,6 +5,8 @@ param(
     [string]$ListenAddress = '127.0.0.1',
     [string]$Certificate,
     [string]$PrivateKey,
+    [string]$WorkspaceRoot,
+    [string[]]$SkillRoot,
     [string]$ProxySocket
 )
 $ErrorActionPreference = 'Stop'
@@ -46,6 +48,16 @@ if ($Certificate -xor $PrivateKey) { throw 'Provide both -Certificate and -Priva
 if ($Certificate) {
     $env:TLS_CERT = (Resolve-Path -LiteralPath $Certificate).Path
     $env:TLS_KEY = (Resolve-Path -LiteralPath $PrivateKey).Path
+}
+if ($WorkspaceRoot) {
+    if (-not (Test-Path -LiteralPath $WorkspaceRoot -PathType Container)) { throw 'WorkspaceRoot must be an existing directory.' }
+    $env:WORKSPACE_ROOT = (Resolve-Path -LiteralPath $WorkspaceRoot).Path
+}
+if ($SkillRoot) {
+    $env:CODEX_REMOTE_SKILL_ROOTS = (@(foreach ($folder in $SkillRoot) {
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw 'SkillRoot must be an existing directory.' }
+        (Resolve-Path -LiteralPath $folder).Path
+    }) -join [IO.Path]::PathSeparator)
 }
 if ($ProxySocket) { $env:CODEX_PROXY_SOCKET = $ProxySocket }
 Write-Host 'ChatGPT Remote: local Codex companion. Keep this window open; Ctrl+C stops the bridge.'

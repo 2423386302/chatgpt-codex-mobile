@@ -5,6 +5,7 @@ struct HostListView: View {
     @EnvironmentObject private var model: AppModel
     @State private var adding = false
     @State private var settingsHost: HostProfile?
+    @State private var preferences = false
 
     var body: some View {
         NavigationStack {
@@ -46,7 +47,10 @@ struct HostListView: View {
                                     Text(host.origin).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
-                                if model.currentHost?.id == host.id, model.connected { Circle().fill(.green).frame(width: 7, height: 7) }
+                                if let reachable = model.hostReachability[host.id] {
+                                    Text(reachable ? "可达" : "离线").font(.caption2).foregroundStyle(reachable ? Color.teal : Color.secondary)
+                                    Circle().fill(reachable ? Color.green : Color.gray).frame(width: 7, height: 7)
+                                }
                             }.padding(.vertical, 8)
                         }
                         .contextMenu { Button { settingsHost = host } label: { Label("电脑设置", systemImage: "gearshape") } }
@@ -59,7 +63,13 @@ struct HostListView: View {
                 }.font(.caption).foregroundStyle(.secondary)
             }
             .navigationTitle("ChatGPT Remote")
-            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button { adding = true } label: { Image(systemName: "plus.circle.fill") }.accessibilityLabel("添加电脑") } }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) { Button { preferences = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("偏好设置") }
+                ToolbarItem(placement: .navigationBarTrailing) { Button { adding = true } label: { Image(systemName: "plus.circle.fill") }.accessibilityLabel("添加电脑") }
+            }
+            .refreshable { await model.probeHosts() }
+            .task { while !Task.isCancelled { await model.probeHosts(); do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return } } }
+            .sheet(isPresented: $preferences) { NavigationStack { PreferencesView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { preferences = false } } } } }
             .sheet(isPresented: $adding) { AddHostView() }
             .sheet(item: $settingsHost) { HostSettingsView(host: $0) }
         }
@@ -72,6 +82,7 @@ struct AddHostView: View {
     @State private var address = ""
     @State private var pairingCode = ""
     @State private var deviceName = UIDevice.current.model
+    @State private var scanner = false
     @State private var submitting = false
     @State private var error: String?
 
@@ -83,6 +94,7 @@ struct AddHostView: View {
                     Text("配对后，此设备可以查看会话、发送指令以及批准电脑上的工具操作。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
+                Section { Button { scanner = true } label: { Label("扫描电脑配对二维码", systemImage: "qrcode.viewfinder") } }
                 Section("电脑地址") {
                     TextField("https://your-computer.example", text: $address)
                         .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -110,6 +122,7 @@ struct AddHostView: View {
                     }.disabled(submitting || address.isEmpty || pairingCode.isEmpty || deviceName.isEmpty)
                 }
             }
+            .sheet(isPresented: $scanner) { PairScanner { origin, code in address = origin; pairingCode = code; scanner = false } }
             .navigationTitle("添加电脑").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { pairingCode = ""; dismiss() }.disabled(submitting) } }
             .interactiveDismissDisabled(submitting)
@@ -142,8 +155,12 @@ struct HostSettingsView: View {
                 }
                 if submitting { Section { ProgressView("正在处理…") } }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
+                Section("电脑管理") {
+                    NavigationLink { DeviceManagementView() } label: { Label("配对设备", systemImage: "iphone.gen3.radiowaves.left.and.right") }
+                    NavigationLink { DiagnosticsView() } label: { Label("连接诊断", systemImage: "stethoscope") }
+                }.disabled(model.currentHost?.id != host.id)
                 Section("关于") {
-                    Text("ChatGPT Remote 0.1.0").font(.headline)
+                    Text("ChatGPT Remote 0.2.0").font(.headline)
                     Text("非 OpenAI 官方应用。参考 DSH Mobile 的远程访问设计；仅适配电脑上的 Codex app-server。")
                     Text("本版本不提供 APNs、后台持续运行或普通 ChatGPT 云聊天同步。")
                 }.font(.caption)
@@ -175,6 +192,11 @@ struct ThreadListView: View {
     let host: HostProfile
     @State private var search = ""
     @State private var showSettings = false
+    @State private var showNewThread = false
+    @State private var showWorkspace = false
+    @State private var navigateCreated = false
+    @State private var selectedThread: RemoteThread?
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var filtered: [RemoteThread] {
         guard !search.isEmpty else { return model.threads }
@@ -182,6 +204,25 @@ struct ThreadListView: View {
     }
 
     var body: some View {
+        Group {
+            if sizeClass == .regular {
+                HStack(spacing: 0) {
+                    threadList.frame(minWidth: 290, idealWidth: 340, maxWidth: 380)
+                    Divider()
+                    if let selectedThread { ConversationView(thread: selectedThread).id(selectedThread.id) }
+                    else {
+                        VStack(spacing: 14) {
+                            Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 48)).foregroundStyle(.teal.opacity(0.6))
+                            Text("选择一段会话，继续工作").font(.title2.bold())
+                            Text("消息与工具留在电脑，手机和平板负责连接。") .foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            } else { threadList }
+        }
+    }
+
+    private var threadList: some View {
         List {
             Section {
                 HStack(spacing: 8) {
@@ -199,19 +240,12 @@ struct ThreadListView: View {
             }
             Section("会话") {
                 ForEach(filtered) { thread in
-                    NavigationLink { ConversationView(thread: thread) } label: {
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack(spacing: 8) {
-                                Text(thread.title).font(.headline).lineLimit(2)
-                                if thread.running { Image(systemName: "waveform").font(.caption).foregroundStyle(.teal) }
-                            }
-                            if !thread.cwd.isEmpty { Label(thread.cwd, systemImage: "folder").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                            HStack {
-                                if model.requests.contains(where: { $0.threadID == thread.id }) { Label("等待确认", systemImage: "hand.raised").foregroundStyle(.orange) }
-                                Spacer()
-                                if let date = thread.updatedAt { Text(date, style: .relative).foregroundStyle(.tertiary) }
-                            }.font(.caption)
-                        }.padding(.vertical, 5)
+                    if sizeClass == .regular {
+                        Button { selectedThread = thread } label: { threadLabel(thread) }
+                            .buttonStyle(.plain)
+                            .listRowBackground(selectedThread?.id == thread.id ? Color.teal.opacity(0.1) : Color.clear)
+                    } else {
+                        NavigationLink { ConversationView(thread: thread) } label: { threadLabel(thread) }
                     }
                 }
                 if filtered.isEmpty, !model.loadingThreads {
@@ -227,8 +261,32 @@ struct ThreadListView: View {
         .navigationTitle(host.name).navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "搜索会话或工作目录")
         .refreshable { await model.refreshThreads() }
-        .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("电脑设置") } }
+                .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button { showWorkspace = true } label: { Image(systemName: "folder") }.accessibilityLabel("工作区文件")
+                Button { showNewThread = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建会话")
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("电脑设置")
+            }
+        }
+        .sheet(isPresented: $showWorkspace) { WorkspaceBrowserView() }
+        .sheet(isPresented: $showNewThread) { NewThreadView { thread in selectedThread = thread; if sizeClass != .regular { navigateCreated = true } } }
+        .navigationDestination(isPresented: $navigateCreated) { if let selectedThread { ConversationView(thread: selectedThread) } }
         .sheet(isPresented: $showSettings) { HostSettingsView(host: host) }
         .task(id: host.id) { await model.connect(host) }
     }
+    private func threadLabel(_ thread: RemoteThread) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(thread.title).font(.headline).foregroundStyle(.primary).lineLimit(2)
+                if thread.running { Image(systemName: "waveform").font(.caption).foregroundStyle(.teal) }
+            }
+            if !thread.cwd.isEmpty { Label(thread.cwd, systemImage: "folder").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            HStack {
+                if model.requests.contains(where: { $0.threadID == thread.id }) { Label("等待确认", systemImage: "hand.raised").foregroundStyle(.orange) }
+                Spacer()
+                if let date = thread.updatedAt { Text(date, style: .relative).foregroundStyle(.tertiary) }
+            }.font(.caption)
+        }.padding(.vertical, 5)
+    }
+
 }

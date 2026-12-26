@@ -42,10 +42,14 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           node --version
           python3 --version
+      - name: Install locked portable QR and Web Push modules
+        working-directory: codex-remote/host/addons
+        run: npm ci --ignore-scripts --no-audit --no-fund --omit=dev
       - name: Check source contracts and run host tests
         run: |
           set -euo pipefail
           node codex-remote/tests/verify-project.mjs
+          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
           node --test codex-remote/host/test/*.test.mjs
       - name: Compile and execute native origin and model checks
         run: |
@@ -86,6 +90,15 @@ jobs:
                   raise SystemExit(f'Refusing to package symlink: {relative}')
               if file.is_file():
                   files.append(file)
+          modules = host / 'addons' / 'node_modules'
+          if not (modules / 'web-push' / 'src' / 'index.js').is_file():
+              raise SystemExit('Missing Web Push dependency')
+          for file in sorted(modules.rglob('*')):
+              if '.bin' in file.parts or file.is_symlink() or not file.is_file() or file.name.startswith('.'):
+                  continue
+              if file.suffix.lower() in {'.pem', '.key', '.p12', '.pfx'} or 'test' in file.parts or 'tests' in file.parts:
+                  continue
+              files.append(file)
           for relative in ('LICENSE', 'codex-remote/LICENSE', 'codex-remote/NOTICE.md', 'codex-remote/README.md', 'codex-remote/README.en.md', 'codex-remote/Start-Host.ps1', 'codex-remote/Start-Host.cmd'):
               file = root / relative
               if file.is_file() and not file.is_symlink():
@@ -125,6 +138,6 @@ jobs:
             echo '## ChatGPT Remote build'
             echo '- The IPA is unsigned. Sign it with your own Apple account or certificate before installing.'
             echo '- This job did not publish a release or access Apple signing secrets.'
-            echo '- The host archive contains source only; pairing state and local credentials are excluded.'
+            echo '- The host archive includes locked JS modules; pairing state and local credentials are excluded.'
             echo '- Passing this build is not a real-device or live-desktop-session acceptance test.'
           } >> "$GITHUB_STEP_SUMMARY"

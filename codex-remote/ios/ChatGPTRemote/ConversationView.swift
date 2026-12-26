@@ -1,4 +1,8 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
+import UIKit
+import ImageIO
 
 struct ConversationView: View {
     @EnvironmentObject private var model: AppModel
@@ -7,6 +11,14 @@ struct ConversationView: View {
     @State private var takeover = false
     @State private var selectedRequest: PendingRequest?
     @State private var followBottom = true
+    @State private var showSkills = false
+    @State private var showWorkspace = false
+    @State private var showModels = false
+    @State private var showImporter = false
+    @State private var photo: PhotosPickerItem?
+    @State private var attachments: [RemoteAttachment] = []
+    @State private var uploading = false
+    @State private var selectedModel = ""
     @FocusState private var inputFocused: Bool
 
     private var hasControl: Bool { model.controlledThreads.contains(thread.id) }
@@ -68,8 +80,12 @@ struct ConversationView: View {
         .navigationTitle(thread.title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button { Task { await model.loadHistory() } } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(model.loadingHistory).accessibilityLabel("刷新历史")
+                Menu {
+                    Button { showSkills = true } label: { Label("技能手册", systemImage: "books.vertical") }
+                    Button { showWorkspace = true } label: { Label("工作区文件", systemImage: "folder") }
+                    Button { showModels = true } label: { Label("选择模型", systemImage: "cpu") }
+                    Button { Task { await model.loadHistory() } } label: { Label("刷新历史", systemImage: "arrow.clockwise") }
+                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("会话工具")
             }
         }
         .confirmationDialog("接管此会话", isPresented: $takeover, titleVisibility: .visible) {
@@ -79,8 +95,34 @@ struct ConversationView: View {
             Text("请先停止电脑端同一会话的运行。不同 app-server 进程不能保证并发编辑协调；此操作不会自动终止电脑端任务。手机将通过电脑端 Host 继续该会话。")
         }
         .sheet(item: $selectedRequest) { RequestView(request: $0) }
-        .task(id: thread.id) { await model.openThread(thread.id) }
-        .onDisappear { draft = ""; model.closeThread(thread.id) }
+        .sheet(isPresented: $showSkills) { SkillReaderView { text in appendDraft(text); showSkills = false } }
+        .sheet(isPresented: $showWorkspace) { WorkspaceBrowserView { path in appendDraft("@" + path); showWorkspace = false } }
+        .sheet(isPresented: $showModels) { ModelSelectionView(selection: $selectedModel) }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.plainText, .sourceCode, .json, .xml, .image], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls): if let url = urls.first { Task { await importFile(url) } }
+            case .failure(let error): model.report(error)
+            }
+        }
+        .onChange(of: photo) { item in
+            guard let item else { return }
+            Task {
+                uploading = true
+                defer { uploading = false; photo = nil }
+                do {
+                    let hostID = model.currentHost?.id
+                    guard let bytes = try await item.loadTransferable(type: Data.self) else {
+                        throw RemoteError(code: "IMAGE_READ", message: "无法读取图片，请选择其他文件。")
+                    }
+                    let jpeg = try await Task.detached(priority: .userInitiated) { try AttachmentImageProcessor.jpeg(bytes) }.value
+                    guard model.currentHost?.id == hostID else { throw CancellationError() }
+                    attachments.append(try await model.uploadAttachment(data: jpeg, name: "photo-" + String(UUID().uuidString.prefix(8)) + ".jpg", mime: "image/jpeg"))
+                } catch { model.report(error) }
+            }
+        }
+        .onChange(of: draft) { model.saveDraft($0, threadID: thread.id) }
+        .task(id: thread.id) { draft = model.draft(for: thread.id); await model.openThread(thread.id) }
+        .onDisappear { model.saveDraft(draft, threadID: thread.id); model.closeThread(thread.id) }
     }
 
     private var statusBar: some View {
@@ -104,6 +146,27 @@ struct ConversationView: View {
                 }.buttonStyle(.borderedProminent).disabled(model.working || !model.connected).padding(.horizontal, 14)
                 Text("先停止电脑端同一会话，再在手机继续操作").font(.caption2).foregroundStyle(.secondary)
             } else {
+                if !attachments.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(attachments) { item in
+                                HStack(spacing: 6) {
+                                    Image(systemName: item.kind == "image" ? "photo" : "doc.text")
+                                    Text(item.name).lineLimit(1)
+                                    Button { attachments.removeAll { $0.id == item.id } } label: { Image(systemName: "xmark.circle.fill") }.disabled(model.working)
+                                }.font(.caption).padding(8).background(Color.teal.opacity(0.1), in: Capsule())
+                            }
+                        }.padding(.horizontal, 12)
+                    }
+                }
+                HStack {
+                    PhotosPicker(selection: $photo, matching: .images) { Label("图片", systemImage: "photo") }.disabled(uploading || model.working || attachments.count >= 8)
+                    Button { showImporter = true } label: { Label("附件", systemImage: "paperclip") }.disabled(uploading || model.working || attachments.count >= 8)
+                    Button { showSkills = true } label: { Label("技能", systemImage: "books.vertical") }
+                    Spacer()
+                    if uploading { ProgressView().controlSize(.small) }
+                    Button { showModels = true } label: { Text(selectedModel.isEmpty ? "默认模型" : selectedModel).lineLimit(1) }
+                }.font(.caption).padding(.horizontal, 16)
                 HStack(alignment: .bottom, spacing: 10) {
                     TextField("继续这段会话…", text: $draft, axis: .vertical)
                         .lineLimit(1...6).padding(12)
@@ -116,20 +179,79 @@ struct ConversationView: View {
                     } else {
                         Button {
                             let text = draft
-                            Task { if await model.send(text), draft == text { draft = "" } }
+                            let ids = attachments.map(\.id)
+                            Task {
+                                if await model.send(text, attachments: ids, selectedModel: selectedModel) {
+                                    if draft == text { draft = "" }
+                                    attachments.removeAll { ids.contains($0.id) }
+                                }
+                            }
                         } label: {
                             Group { if model.working { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.title3.bold()) } }
                                 .frame(width: 44, height: 44).foregroundStyle(.white)
                                 .background(Color.teal, in: Circle())
                         }
-                        .disabled(model.working || !model.connected || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .opacity(model.working || !model.connected || draft.isEmpty ? 0.45 : 1)
+                        .disabled(model.working || uploading || !model.connected || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty))
+                        .opacity(model.working || uploading || !model.connected || (draft.isEmpty && attachments.isEmpty) ? 0.45 : 1)
                         .accessibilityLabel("发送消息")
                     }
                 }.padding(.horizontal, 12)
                 if model.activeTurnID != nil { Text("Codex 正在电脑上运行 · 可停止任务").font(.caption2).foregroundStyle(.secondary) }
             }
         }.padding(.bottom, 8).background(.regularMaterial)
+    }
+    private func appendDraft(_ text: String) {
+        draft += (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + text
+    }
+
+    private func importFile(_ url: URL) async {
+        uploading = true
+        let access = url.startAccessingSecurityScopedResource()
+        let hostID = model.currentHost?.id
+        defer { if access { url.stopAccessingSecurityScopedResource() }; uploading = false }
+        do {
+            let prepared = try await Task.detached(priority: .userInitiated) { () throws -> (Data, String, String) in
+                let size = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
+                guard size <= 32 * 1024 * 1024 else { throw RemoteError(code: "ATTACHMENT_SIZE", message: "原始图片最多 32 MB，文本最多 64 KB。") }
+                let type = UTType(filenameExtension: url.pathExtension)
+                let data = try Data(contentsOf: url)
+                if type?.conforms(to: .image) == true {
+                    return (try AttachmentImageProcessor.jpeg(data), url.deletingPathExtension().lastPathComponent + ".jpg", "image/jpeg")
+                }
+                guard data.count <= 64 * 1024, String(data: data, encoding: .utf8) != nil else {
+                    throw RemoteError(code: "TEXT_ENCODING", message: "文本附件需要 UTF-8 编码且最多 64 KB。")
+                }
+                return (data, url.lastPathComponent, "text/plain")
+            }.value
+            guard model.currentHost?.id == hostID else { throw CancellationError() }
+            attachments.append(try await model.uploadAttachment(data: prepared.0, name: prepared.1, mime: prepared.2))
+        } catch { model.report(error) }
+    }
+
+}
+
+private enum AttachmentImageProcessor {
+    // ImageIO creates a bounded thumbnail without first decoding the full camera raster.
+    // The caller invokes this CPU work on a detached task, never on the UI actor.
+    static func jpeg(_ data: Data) throws -> Data {
+        guard !data.isEmpty, data.count <= 32 * 1024 * 1024,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            throw RemoteError(code: "IMAGE_READ", message: "图片为空、格式无效或超过 32 MB。")
+        }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 2048,
+                                        kCGImageSourceShouldCacheImmediately: true]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let output = CFDataCreateMutable(kCFAllocatorDefault, 0),
+              let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else {
+            throw RemoteError(code: "IMAGE_READ", message: "无法处理此图片，请选择其他文件。")
+        }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(destination), let pointer = CFDataGetBytePtr(output) else {
+            throw RemoteError(code: "IMAGE_WRITE", message: "图片转换失败。")
+        }
+        return Data(bytes: pointer, count: CFDataGetLength(output))
     }
 }
 

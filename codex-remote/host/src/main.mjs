@@ -1,8 +1,11 @@
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CodexRPC, findCodex } from './protocol.mjs';
 import { createBridgeServer } from './server.mjs';
-import { validateNetwork } from './security.mjs';
+import { createGateway } from './gateway.mjs';
+import { createSkillLibrary } from './skills.mjs';
+import { createInterface } from 'node:readline';
+import { PairingCode, validateNetwork } from './security.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 let rpc; let bridge;
@@ -16,10 +19,46 @@ try {
   const args = mode === 'proxy' ? ['app-server', 'proxy', '--sock', process.env.CODEX_PROXY_SOCKET] : ['app-server', '--stdio'];
   rpc = new CodexRPC({ command: executable.command, args: [...executable.prefix, ...args] });
   await rpc.start();
-  bridge = await createBridgeServer({ rpc, stateDir: process.env.STATE_DIR || join(root, '.state'), network, mode });
+  const stateDir = process.env.STATE_DIR || join(root, '.state');
+  let addons;
+  try { addons = await import('../addons/index.mjs'); }
+  catch { console.warn('QR and Web Push are unavailable. For source builds run npm ci --ignore-scripts in host/addons.'); }
+  const gateway = createGateway({ stateDir, origin: network.publicOrigin, addons });
+  const roots = process.env.CODEX_REMOTE_SKILL_ROOTS?.split(delimiter).map(p => p.trim()).filter(Boolean);
+  const skillLibrary = createSkillLibrary({ roots });
+  bridge = await createBridgeServer({ rpc, stateDir, network, mode, gateway,
+    workspaceRoot: process.env.WORKSPACE_ROOT, skillLibrary });
   await new Promise((resolve, reject) => { bridge.server.once('error', reject); bridge.server.listen(network.port, network.bindHost, resolve); });
   console.log(`Codex Remote host: ${network.publicOrigin}`);
-  console.log(`Pairing code (single use, 10 minutes): ${bridge.pairing.code}`);
+  const showCode = () => {
+    const link = network.publicOrigin + '/#pair=' + bridge.pairing.code;
+    console.log('Pairing code (single use, 10 minutes): ' + bridge.pairing.code);
+    if (network.publicOrigin.startsWith('https:')) {
+      console.log('Private pairing link (do not share): ' + link);
+      if (addons && process.stdout.isTTY) {
+        try { console.log(addons.terminalQR(link)); } catch { console.log('Use the pairing link or enter the code manually.'); }
+      }
+    }
+  };
+  showCode();
+  if (process.stdin.isTTY) {
+    const terminal = createInterface({ input: process.stdin, output: process.stdout });
+    console.log('Local commands: pair = replace code, devices = list devices, revoke <device-id> = remove device, quit = stop.');
+    terminal.on('line', async line => {
+      const cmd = line.trim();
+      if (cmd === 'pair') { Object.assign(bridge.pairing, new PairingCode()); showCode(); }
+      if (cmd === 'devices') for (const d of bridge.devices.devices) console.log(d.id, JSON.stringify(d.name), d.createdAt);
+      if (cmd.startsWith('revoke ')) {
+        const id = cmd.slice(7).trim();
+        if (!bridge.devices.devices.some(d => d.id === id)) return console.log('Device not found.');
+        try { await bridge.revokeDevice(id); console.log('Device revoked.'); }
+        catch { console.warn('Device revocation failed. Check state directory.'); }
+      }
+      if (cmd === 'quit') { terminal.close(); await bridge.close(); }
+    });
+    terminal.on('SIGINT', () => { terminal.close(); process.emit('SIGINT'); });
+  }
+  console.log('Shared workspace: ' + (process.env.WORKSPACE_ROOT ? 'configured' : 'not configured (file browser off)'));
   console.log(`Mode: ${mode}. Credentials stay on this computer; paired devices can operate Codex.`);
   if (mode === 'isolated') console.log('This is a separate app-server. Pause desktop work on a thread before explicitly resuming it here. It is not a ChatGPT cloud-chat or desktop-screen mirror.');
   console.log('Tokens are stored as hashes in the local state directory. Never expose the loopback HTTP port directly.');

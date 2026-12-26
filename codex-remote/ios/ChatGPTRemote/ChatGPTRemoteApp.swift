@@ -9,6 +9,7 @@ struct ChatGPTRemoteApp: App {
         WindowGroup {
             HostListView()
                 .environmentObject(model)
+                .remotePreferences()
                 .tint(.teal)
                 .onChange(of: phase) { value in model.setForeground(value == .active) }
                 .alert("连接提示", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {

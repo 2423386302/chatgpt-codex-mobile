@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ChatGPT Remote</title><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon.png"><link rel="stylesheet" href="/app.css"><script defer src="/app.js"></script></head>
+<body><main><header><img alt="" width="38" height="38" src="/icon.png"><strong>ChatGPT Remote</strong><output id="state">未配对</output></header>
+<section id="welcome"><h1>继续电脑上的工作</h1><p>连接自己的 Codex 主机。请核对当前域名与电脑窗口一致，不要向他人提供配对码。</p>
+<label>设备名称<input id="device" maxlength="80" value="Mobile Web"></label>
+<label>一次性配对码<input id="code" type="password" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX"></label>
+<label><input id="remember" type="checkbox"> 在这台私人设备上记住授权</label>
+<button class="primary" id="pair">连接电脑</button><p>配对码 10 分钟有效。需要新码时，在主机控制台输入 pair。</p></section>
+<section id="desk" hidden><nav><button id="home">会话</button><button id="files">工作区</button><button id="skills">技能</button><button id="settings">设置</button></nav>
+<div id="pane"><aside><input type="search" placeholder="搜索会话" id="search"><button id="create">＋ 新建会话</button><div id="list"></div><button id="more" hidden>下一页</button></aside>
+<article><div class="row"><button id="back">‹ 返回</button><b id="title">选择会话</b></div>
+<div id="chat" hidden><button id="older" hidden>更早的消息</button><div id="messages"></div><div id="pending"></div>
+<div id="composer"><button id="take">接管此会话</button>
+<textarea id="draft" rows="3" placeholder="继续这段会话…" maxlength="48000"></textarea>
+<div class="row"><input type="file" id="upload" accept=".txt,.md,.json,.csv,.jpg,.jpeg,.png,.gif,.webp"><button id="stop" hidden>停止</button><button id="send" class="primary">发送</button></div></div></div>
+<div id="intro"><h1>选择一个会话</h1><p>从侧栏继续，也可以新建一段对话。</p></div></article></div>
+<section id="shelf" hidden></section>
+<section id="prefs" hidden><h2>通知与设备</h2><p>iPhone 请先用 Safari 添加到主屏幕，再从主屏幕打开并配对。推送只显示事件类型，仅提醒此网页控制的会话。</p>
+<div id="categories"></div><div class="row"><button id="enable" class="primary">启用 / 保存</button><button id="test">发送测试</button><button id="disable">停用</button></div>
+<h3>界面</h3><div class="row"><select id="theme"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="diag">生成脱敏诊断</button></div><pre id="report"></pre>
+<h3>已配对设备</h3><div id="devices"></div>
+<button id="logout">撤销本网页授权并退出</button></section>
+</section>
+<div id="toast" role="status" hidden></div>
+</main></body></html>

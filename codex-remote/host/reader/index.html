@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Skill Reader · 本地技能阅读器</title>
+  <link rel="stylesheet" href="reader.css">
+  <script src="reader.js" defer></script>
+</head>
+<body>
+  <header><div><p class="eyebrow">LOCAL · READ ONLY</p><h1>技能阅读器</h1><p>浏览你的技能文档，不执行其中的指令。</p></div><div class="actions"><label class="button">选择技能文件<input id="files" type="file" accept=".md" multiple></label><label class="button primary">选择技能文件夹<input id="folder" type="file" webkitdirectory multiple></label></div></header>
+  <div class="privacy" role="note">完全离线 · 文件由你主动选择 · 只读取 SKILL.md · 不上传、不执行、不自动打开链接。刷新页面即清空已载入正文。</div>
+  <main>
+    <aside aria-label="技能列表">
+      <label class="field">搜索<input id="search" type="search" placeholder="名称、描述、路径或正文" autocomplete="off"></label>
+      <label class="field">分类<select id="category"><option value="">全部分类</option></select></label>
+      <label class="check"><input id="favorite-only" type="checkbox">只看收藏</label>
+      <p id="status" role="status" aria-live="polite">选择文件或文件夹开始，最多 500 个技能，每个不超过 128 KiB。</p>
+      <div id="list" class="skill-list"></div>
+      <button id="clear" class="secondary">清空本次已读取内容</button>
+    </aside>
+    <article aria-label="技能正文">
+      <div id="empty" class="empty"><div class="symbol">§</div><h2>你的技能书架</h2><p>选择包含 SKILL.md 的文件夹。文档中的脚本、链接和 HTML 都只会作为文字显示。</p></div>
+      <div id="detail" hidden><div class="detail-head"><div><p id="source" class="eyebrow"></p><h2 id="title"></h2><p id="description"></p></div><button id="favorite" aria-label="收藏技能">☆ 收藏</button></div><p id="path" class="path"></p><div class="actions"><button id="copy">复制全文</button><button id="insert">复制技能引用</button></div><p class="hint">复制技能引用只产生 $skill-name 文本，不会发送消息或执行技能。</p><pre id="content" tabindex="0"></pre></div>
+    </article>
+  </main>
+  <footer>ChatGPT Remote · 独立本地技能阅读客户端 · 无需账号、服务器或网络</footer>
+</body>
+</html>
