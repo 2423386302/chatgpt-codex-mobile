@@ -2,7 +2,8 @@ import { pairingLink } from './lan.mjs';
 import { presentQR } from './qr-window.mjs';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CodexRPC, findCodex } from './protocol.mjs';
+import { CodexSupervisor } from './supervisor.mjs';
+import { findCodex } from './protocol.mjs';
 import { createBridgeServer } from './server.mjs';
 import { createGateway } from './gateway.mjs';
 import { createSkillLibrary } from './skills.mjs';
@@ -24,7 +25,7 @@ try {
   const executable = findCodex();
   const mode = process.env.CODEX_PROXY_SOCKET ? 'proxy' : 'isolated';
   const args = mode === 'proxy' ? ['app-server', 'proxy', '--sock', process.env.CODEX_PROXY_SOCKET] : ['app-server', '--stdio'];
-  rpc = new CodexRPC({ command: executable.command, args: [...executable.prefix, ...args] });
+  rpc = new CodexSupervisor({ command: executable.command, args: [...executable.prefix, ...args] });
   await rpc.start();
   const stateDir = process.env.STATE_DIR || join(root, '.state');
   let addons;
@@ -65,7 +66,8 @@ try {
       }
     }
   };
-  showCode();
+  if (!pin || !bridge.devices.devices.length) showCode();
+  else console.log('已保留原设备配对。手机请返回电脑列表重新进入；要添加其他设备，输入 pair。');
   if (process.stdin.isTTY) {
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
     console.log('Local commands: pair = replace code, devices = list devices, revoke <device-id> = remove device, quit = stop.');
@@ -87,7 +89,12 @@ try {
   console.log(`Mode: ${mode}. Credentials stay on this computer; paired devices can operate Codex.`);
   if (mode === 'isolated') console.log('This is a separate app-server. Pause desktop work on a thread before explicitly resuming it here. It is not a ChatGPT cloud-chat or desktop-screen mirror.');
   console.log('Tokens are stored as hashes in the local state directory. Never expose the loopback HTTP port directly.');
-  rpc.once('closed', () => console.error('Codex disconnected. Stop and restart this host, reconnect, and refresh history.'));
+  rpc.on('closed', reason => {
+    const kind = /frame limit/.test(reason?.message) ? '数据帧过大' :
+      /invalid protocol/.test(reason?.message) ? '响应格式异常' : '本地子进程中断';
+    console.warn('正在自动重连 Codex：' + kind + '。不会自动重发操作。');
+  });
+  rpc.on('ready', () => console.log('Codex 已重新连接，请在手机刷新会话并按需重新接管。'));
   let closing = false;
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => {
     if (closing) return; closing = true; await bridge.close(); process.exitCode = 0;

@@ -130,12 +130,14 @@ export async function createBridgeServer({ rpc, stateDir, network, pairing = new
     const safe = sanitize(params);
     if (safe !== undefined) events.append(method, safe);
   });
+  let connectionGeneration = 0;
   rpc.on('closed', () => {
+    connectionGeneration++;
     pending.clear(); owners.clear();
-    events.append('bridge/disconnected', { refreshRequired: true, message: 'Restart the host, then reconnect and refresh thread history.' });
+    events.append('bridge/disconnected', { refreshRequired: true, message: '电脑正在重新连接 Codex。连接恢复后，请刷新并重新接管会话。' });
   });
 
-  function ensureReady() { if (!rpc.ready || rpc.closed || stopping) throw new HttpError(503, 'CODEX_UNAVAILABLE', 'Codex disconnected. Restart the host, reconnect, and refresh thread history.'); }
+  function ensureReady() { if (!rpc.ready || rpc.closed || stopping) throw new HttpError(503, 'CODEX_UNAVAILABLE', '电脑正在自动重连 Codex，请稍后返回电脑列表再进入，无需重新配对。'); }
   function requireOwner(threadId, device) {
     if (resuming.has(threadId)) throw new HttpError(409, 'THREAD_BUSY', 'Wait for the explicit resume operation to finish.');
     if (owners.get(threadId) !== device.id) throw new HttpError(409, 'TAKEOVER_REQUIRED', 'Explicitly resume this thread before sending messages or interrupting it.');
@@ -232,13 +234,14 @@ export async function createBridgeServer({ rpc, stateDir, network, pairing = new
         const [, threadId, action] = threadRoute;
         if (!validId(threadId)) throw new HttpError(400, 'INVALID_THREAD_ID', 'Invalid thread identifier.');
         if (req.method === 'GET' && action === 'history') {
-          const result = await call('thread/turns/list', { threadId, limit: 20, sortDirection: 'desc', itemsView: 'full', cursor: pagination(url) });
+          const result = await call('thread/turns/list', { threadId, limit: 6, sortDirection: 'desc', itemsView: 'full', cursor: pagination(url) });
           return reply(res, 200, sanitize(result));
         }
         if (req.method === 'POST' && action === 'resume') {
           const body = await readJSON(req); exactKeys(body, []);
           if (resuming.has(threadId)) throw new HttpError(409, 'THREAD_BUSY', 'Another resume operation is in progress.');
           resuming.add(threadId);
+          const generation = connectionGeneration;
           const previous = owners.get(threadId);
           if (previous && previous !== device.id) clearPending(r => r.params.threadId === threadId, 'Thread was taken over by another paired device.');
           owners.set(threadId, device.id);
@@ -247,7 +250,7 @@ export async function createBridgeServer({ rpc, stateDir, network, pairing = new
             return reply(res, 200, { thread: sanitize(result.thread), mode });
           } catch (error) {
             clearPending(r => r.params.threadId === threadId && r.owner === device.id, 'Resume failed.');
-            if (previous) owners.set(threadId, previous); else owners.delete(threadId);
+            if (previous && generation === connectionGeneration) owners.set(threadId, previous); else owners.delete(threadId);
             throw error;
           } finally { resuming.delete(threadId); }
         }
