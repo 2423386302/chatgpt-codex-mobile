@@ -41,9 +41,19 @@ capture() {
   screen="$1"; appearance="$2"; shift 2
   xcrun simctl ui "$device" appearance "$appearance"
   xcrun simctl launch --terminate-running-process "$device" "$app" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@"
-  sleep 4
-  xcrun simctl io "$device" screenshot --type=png "ui-check/$screen.png"
-  test -s "ui-check/$screen.png"
+  # Cold starts on hosted simulators can take longer than a fixed delay.
+  # Do not upload a launch screen as a UI capture. A complete, text-rich
+  # frame is much larger than the status bar alone on this iPhone runtime.
+  sleep 12
+  for attempt in 1 2 3 4 5; do
+    xcrun simctl io "$device" screenshot --type=png "$work/$screen-$attempt.png"
+    if [[ "$(stat -f %z "$work/$screen-$attempt.png")" -gt 120000 ]]; then
+      cp "$work/$screen-$attempt.png" "ui-check/$screen.png"
+      break
+    fi
+    sleep 6
+  done
+  test -s "ui-check/$screen.png" || { echo "UI did not finish drawing: $screen"; exit 1; }
   xcrun simctl terminate "$device" "$app"
 }
 capture home light

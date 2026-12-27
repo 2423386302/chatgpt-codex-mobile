@@ -58,7 +58,8 @@ $form.Dispose()
 export function presentQR(rows, origin, short) {
   const viewer = spawn(join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-STA', '-Command', display],
-    { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    // The first WinForms window also inherits SW_HIDE; this is a user-facing dialog.
+    { windowsHide: false, stdio: ['pipe', 'ignore', 'ignore'] });
   const warn = () => console.warn('QR window unavailable. Use the QR in the console.');
   viewer.once('error', warn);
   viewer.once('exit', code => { if (code && viewer.exitCode !== null && !viewer.killed) warn(); });
