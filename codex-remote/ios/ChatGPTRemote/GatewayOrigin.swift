@@ -17,7 +17,7 @@ struct GatewayOrigin: Equatable {
               let url = URL(string: "https://\(parsed.host)\(parsed.port == 443 ? "" : ":\(parsed.port)")/") else { return nil }
         if let pin = certificatePin {
             guard Self.isPrivateIPv4(parsed.host), pin.utf8.count == 64,
-                  pin.utf8.allSatisfy({ isDigit($0) || (97...102).contains($0) }) else { return nil }
+                  pin.utf8.allSatisfy({ Self.isDigit($0) || (97...102).contains($0) }) else { return nil }
         }
         self.certificatePin = certificatePin
         host = parsed.host; port = parsed.port; rootURL = url

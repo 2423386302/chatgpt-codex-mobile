@@ -126,22 +126,29 @@ struct AddHostView: View {
                         }
                     }
                     Section {
-                        Button(action: submit) {
-                            HStack {
-                                if submitting { ProgressView() }
-                                Text(submitting ? "正在配对…" : "配对并添加").bold()
-                            }.frame(maxWidth: .infinity).padding(.vertical, 4)
-                        }.remoteAction(prominent: true).controlSize(.large)
-                            .listRowBackground(Color.clear).disabled(!validForm)
-                            .id("pair-submit")
-                    } footer: {
                         Text("只添加你信任的电脑。配对后，本机可查看会话、发送指令和批准工具操作。")
-                    }
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }.listRowBackground(Color.clear).id("pair-end")
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .disabled(submitting)
                 .onChange(of: error) { value in
-                    if value != nil { proxy.scrollTo("pair-submit", anchor: .bottom) }
+                    if value != nil {
+                        DispatchQueue.main.async { withAnimation { proxy.scrollTo("pair-end", anchor: .bottom) } }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if editing == nil || submitting {
+                    Button(action: submit) {
+                        HStack {
+                            if submitting { ProgressView() }
+                            Text(submitting ? "正在配对…" : "配对并添加").bold()
+                        }.frame(maxWidth: .infinity).padding(.vertical, 4)
+                    }.remoteAction(prominent: true).controlSize(.large)
+                        .disabled(!validForm)
+                        .padding(.horizontal, 20).padding(.vertical, 8)
+                        .background(.bar)
                 }
             }
             .sheet(isPresented: $scanner) {
