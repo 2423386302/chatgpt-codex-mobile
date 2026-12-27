@@ -3,13 +3,19 @@ set -euo pipefail
 work="$RUNNER_TEMP/ui-check"
 mkdir -p "$work" ui-check
 xcrun simctl list devices available --json > "$work/devices.json"
-device=$(python3 - "$work/devices.json" <<'PY'
-import json,sys
+xcrun simctl list runtimes --json > "$work/runtimes.json"
+device=$(python3 - "$work/devices.json" "$work/runtimes.json" <<'PY'
+import json,sys,re
 devices=json.load(open(sys.argv[1]))["devices"]
+runtimes={r['identifier']:r['version'] for r in json.load(open(sys.argv[2]))['runtimes'] if r.get('isAvailable', True)}
 choices=[]
 for runtime, rows in devices.items():
     if ".iOS-" not in runtime: continue
-    ver=tuple(map(int,runtime.split(".iOS-")[-1].split("-")))
+    print("Available runtime:",runtime,"version",runtimes.get(runtime),"devices",len(rows),file=sys.stderr)
+    raw=runtimes.get(runtime) or runtime.split(".iOS-")[-1].replace("-", ".")
+    match=re.search(r'(2[67])\.(\d+)',raw)
+    if not match: continue
+    ver=tuple(map(int,match.groups()))
     if (26,) <= ver < (27,3):
         for d in rows:
             if d['isAvailable'] and d["name"].startswith("iPhone"):
