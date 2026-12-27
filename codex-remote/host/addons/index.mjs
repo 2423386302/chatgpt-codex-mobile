@@ -2,6 +2,14 @@ import qrCode from 'qrcode-generator';
 import { generateVAPIDKeys, generateRequestDetails } from 'web-push';
 
 export { generateVAPIDKeys, generateRequestDetails };
+export function qrRows(value) {
+  const qr = qrCode(0, 'M');
+  qr.addData(value, 'Byte');
+  qr.make();
+  const n = qr.getModuleCount();
+  return Array.from({ length: n }, (_, y) =>
+    Array.from({ length: n }, (_, x) => qr.isDark(y, x) ? '1' : '0').join(''));
+}
 export function terminalQR(value) {
   const qr = qrCode(0, 'M');
   qr.addData(value, 'Byte');

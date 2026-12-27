@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+work="$RUNNER_TEMP/ui-check"
+mkdir -p "$work" ui-check
+xcrun simctl list devices available --json > "$work/devices.json"
+device=$(python3 - "$work/devices.json" <<'PY'
+import json,sys
+devices=json.load(open(sys.argv[1]))["devices"]
+choices=[]
+for runtime, rows in devices.items():
+    if ".iOS-" not in runtime: continue
+    ver=tuple(map(int,runtime.split(".iOS-")[-1].split("-")))
+    if (26,) <= ver < (27,3):
+        for d in rows:
+            if d['isAvailable'] and d["name"].startswith("iPhone"):
+                priority={"iPhone 17 Pro":5,"iPhone 17":4,"iPhone 16 Pro":3,"iPhone 16":2}.get(d['name'],1)
+                choices.append((ver,priority,d['name'],d['udid']))
+if not choices: raise SystemExit("No compatible iPhone runtime installed")
+choice=max(choices)
+print("Testing",choice[2],choice[0],file=sys.stderr)
+print(choice[-1])
+PY
+)
+xcrun simctl boot "$device" || true
+trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
+xcodebuild build -project codex-remote/ios/ChatGPTRemote.xcodeproj -scheme ChatGPTRemote \
+  -configuration Debug -sdk iphonesimulator -destination "id=$device" \
+  -derivedDataPath "$work/DerivedData" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+  CODE_SIGNING_ALLOWED=NO SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG LAN_UI_TEST' \
+  SWIFT_VERSION=5.0 -quiet
+xcrun simctl bootstatus "$device" -b
+app=app.chatgptremote.mobile
+xcrun simctl install "$device" "$work/DerivedData/Build/Products/Debug-iphonesimulator/ChatGPTRemote.app"
+capture() {
+  screen="$1"; appearance="$2"; shift 2
+  xcrun simctl ui "$device" appearance "$appearance"
+  xcrun simctl launch --terminate-running-process "$device" "$app" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@"
+  sleep 4
+  xcrun simctl io "$device" screenshot --type=png "ui-check/$screen.png"
+  test -s "ui-check/$screen.png"
+  xcrun simctl terminate "$device" "$app"
+}
+capture home light
+capture pair-dark dark -PreviewPairing
+capture scanned-pink light -PreviewPairing -PreviewScanned -ui.color pink
+xcrun simctl ui "$device" content_size extra-extra-large
+capture large-text dark -PreviewPairing -PreviewScanned -ui.color pink

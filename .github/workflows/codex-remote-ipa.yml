@@ -65,6 +65,8 @@ jobs:
             codex-remote/tests/ios-model-smoke.swift \
             -o "$RUNNER_TEMP/codex-remote-ios-model-smoke"
           "$RUNNER_TEMP/codex-remote-ios-model-smoke"
+      - name: Verify local TLS trust with temporary test certificates
+        run: bash codex-remote/tests/lan-trust.sh
       - name: Build the unsigned IPA
         run: bash codex-remote/scripts/build-ipa.sh
       - name: Verify the IPA checksum
@@ -82,6 +84,7 @@ jobs:
               print('Packaged:',info['CFBundleShortVersionString'],info['DTSDKName'],info['DTXcode'],info['MinimumOSVersion'])
               assert info['DTSDKName'].startswith('iphoneos27')
               assert info.get('UIDesignRequiresCompatibility') is not True
+              assert info['NSAppTransportSecurity'] == {'NSAllowsLocalNetworking': True}
               assert info['MinimumOSVersion'] == '16.0'
               assert len([name for name in archive.namelist() if name.endswith('lproj/Localizable.strings')]) >= 8
           PY
@@ -115,10 +118,11 @@ jobs:
               if file.suffix.lower() in {'.pem', '.key', '.p12', '.pfx'} or 'test' in file.parts or 'tests' in file.parts:
                   continue
               files.append(file)
-          for relative in ('LICENSE', 'codex-remote/LICENSE', 'codex-remote/NOTICE.md', 'codex-remote/README.md', 'codex-remote/README.en.md', 'codex-remote/Start-Host.ps1', 'codex-remote/Start-Host.cmd'):
+          for relative in ('LICENSE', 'codex-remote/LICENSE', 'codex-remote/NOTICE.md', 'codex-remote/README.md', 'codex-remote/README.en.md', 'codex-remote/Start-Host.ps1', 'codex-remote/Start-Host.cmd', 'codex-remote/Start-LAN.ps1', 'codex-remote/Start-LAN.cmd'):
               file = root / relative
               if file.is_file() and not file.is_symlink():
                   files.append(file)
+          assert (root / 'codex-remote/Start-LAN.cmd') in files and (root / 'codex-remote/Start-LAN.ps1') in files
           if not files or not (host / 'src' / 'main.mjs').is_file():
               raise SystemExit('Host source entry point is missing')
           with ZipFile(target, 'w', compression=ZIP_DEFLATED) as archive:
@@ -157,3 +161,26 @@ jobs:
             echo '- The host archive includes locked JS modules; pairing state and local credentials are excluded.'
             echo '- Passing this build is not a real-device or live-desktop-session acceptance test.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  simulator-ui:
+    name: Inspect iPhone screens using synthetic pairing data
+    runs-on: xcode-27
+    timeout-minutes: 12
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Capture UI with simulator-only launch arguments
+        run: |
+          if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          bash codex-remote/tests/simulator-ui.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: Simulator-UI
+          path: ui-check/*.png
+          if-no-files-found: warn
+          retention-days: 7

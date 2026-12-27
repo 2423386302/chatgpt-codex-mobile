@@ -10,11 +10,32 @@ struct GatewayOrigin: Equatable {
     private let host: String
     private let port: Int
 
-    init?(rootInput: String) {
+    let certificatePin: String?
+
+    init?(rootInput: String, certificatePin: String? = nil) {
         guard let parsed = Self.parse(rootInput), parsed.suffix.isEmpty || parsed.suffix == "/",
               let url = URL(string: "https://\(parsed.host)\(parsed.port == 443 ? "" : ":\(parsed.port)")/") else { return nil }
+        if let pin = certificatePin {
+            guard Self.isPrivateIPv4(parsed.host), pin.utf8.count == 64,
+                  pin.utf8.allSatisfy({ isDigit($0) || (97...102).contains($0) }) else { return nil }
+        }
+        self.certificatePin = certificatePin
         host = parsed.host; port = parsed.port; rootURL = url
         canonical = url.absoluteString
+    }
+
+    // Only numeric RFC 1918 addresses can opt in to a QR-provisioned local
+    // certificate. No DNS lookup, address shorthand or alternate IP spelling.
+    private static func isPrivateIPv4(_ host: String) -> Bool {
+        let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard octets.count == 4, octets.allSatisfy({ UInt8($0).map(String.init) == String($0) }),
+              let second = UInt8(octets[1]) else { return false }
+        return octets[0] == "10" || (octets[0] == "172" && (16...31).contains(second))
+            || (octets[0] == "192" && second == 168)
+    }
+
+    func matchesTLS(host: String, port: Int) -> Bool {
+        self.host == host && self.port == port
     }
 
     func admits(_ url: URL) -> Bool {
@@ -69,4 +90,21 @@ struct GatewayOrigin: Equatable {
     private static func isDigit(_ b: UInt8) -> Bool { (48...57).contains(b) }
     private static func isHex(_ b: UInt8) -> Bool { isDigit(b) || (65...70).contains(b) || (97...102).contains(b) }
     private static func isAlphaNumeric(_ b: UInt8) -> Bool { isDigit(b) || (65...90).contains(b) || (97...122).contains(b) }
+}
+
+struct PairingLink {
+    let origin: GatewayOrigin
+    let code: String
+
+    init?(_ input: String) {
+        guard input.utf8.count <= 1024 else { return nil }
+        let parts = input.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "#pair=")
+        guard parts.count == 2 else { return nil }
+        let fields = parts[1].components(separatedBy: "&pin=")
+        guard fields.count <= 2, fields[0].utf8.count == 19,
+              fields[0].range(of: #"^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"#, options: .regularExpression) != nil,
+              let origin = GatewayOrigin(rootInput: parts[0], certificatePin: fields.count == 2 ? fields[1] : nil) else { return nil }
+        self.origin = origin
+        self.code = fields[0]
+    }
 }

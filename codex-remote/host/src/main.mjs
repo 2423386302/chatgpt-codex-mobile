@@ -1,3 +1,5 @@
+import { pairingLink } from './lan.mjs';
+import { presentQR } from './qr-window.mjs';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CodexRPC, findCodex } from './protocol.mjs';
@@ -14,6 +16,11 @@ try {
     bindHost: process.env.BIND_HOST || '127.0.0.1', port: Number(process.env.PORT || 8787),
     publicOrigin: process.env.PUBLIC_ORIGIN, tlsCert: process.env.TLS_CERT, tlsKey: process.env.TLS_KEY
   });
+  const pin = process.env.CODEX_LAN_PIN;
+  if (pin !== undefined) {
+    if (!/^[0-9a-f]{64}$/.test(pin)) throw new Error('Invalid LAN pin. Restart Start-LAN.cmd.');
+    network.lanPin = pin;
+  }
   const executable = findCodex();
   const mode = process.env.CODEX_PROXY_SOCKET ? 'proxy' : 'isolated';
   const args = mode === 'proxy' ? ['app-server', 'proxy', '--sock', process.env.CODEX_PROXY_SOCKET] : ['app-server', '--stdio'];
@@ -30,11 +37,29 @@ try {
     workspaceRoot: process.env.WORKSPACE_ROOT, skillLibrary });
   await new Promise((resolve, reject) => { bridge.server.once('error', reject); bridge.server.listen(network.port, network.bindHost, resolve); });
   console.log(`Codex Remote host: ${network.publicOrigin}`);
+  let closeQR;
+  const hideCode = () => { closeQR?.(); closeQR = undefined; };
+  bridge.server.on('close', hideCode);
+  if (pin) {
+    const expiry = setInterval(() => {
+      if (bridge.pairing.used || bridge.pairing.expiresAt <= Date.now()) hideCode();
+    }, 1000);
+    expiry.unref();
+    bridge.server.once('close', () => clearInterval(expiry));
+    process.once('exit', hideCode);
+  }
   const showCode = () => {
-    const link = network.publicOrigin + '/#pair=' + bridge.pairing.code;
+    hideCode();
+    const link = pairingLink(network.publicOrigin, bridge.pairing.code, pin);
+    const short = pin ? pin.slice(0, 12) + '...' + pin.slice(-8) : '';
+    if (pin) console.log('局域网 · 用新版 App 扫码，允许本地网络访问。SHA-256: ' + short);
     console.log('Pairing code (single use, 10 minutes): ' + bridge.pairing.code);
     if (network.publicOrigin.startsWith('https:')) {
       console.log('Private pairing link (do not share): ' + link);
+      if (pin && process.platform === 'win32' && process.stdout.isTTY && addons?.qrRows) {
+        try { closeQR = presentQR(addons.qrRows(link), network.publicOrigin, short); }
+        catch { console.warn('Use the QR in the console.'); }
+      }
       if (addons && process.stdout.isTTY) {
         try { console.log(addons.terminalQR(link)); } catch { console.log('Use the pairing link or enter the code manually.'); }
       }

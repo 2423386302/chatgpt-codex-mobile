@@ -14,7 +14,8 @@
     <key>LSRequiresIPhoneOS</key><true/>
     <key>NSCameraUsageDescription</key><string>仅用于扫描电脑显示的配对二维码。</string>
     <key>NSPhotoLibraryUsageDescription</key><string>选择要发送到电脑端 Codex 的图片。</string>
-    <key>NSLocalNetworkUsageDescription</key><string>连接你配对的电脑，继续本地 Codex 会话和工具操作。</string>
+    <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+    <key>NSLocalNetworkUsageDescription</key><string>通过同一 Wi-Fi 连接扫码配对的电脑，继续电脑上的 Codex 会话。</string>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
     <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
     <key>UILaunchScreen</key><dict/>

@@ -1,3 +1,4 @@
+import { sameLAN, verifyLANCertificate } from './lan.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import { readFile } from 'node:fs/promises';
@@ -72,6 +73,9 @@ function reply(res, status, body) {
 
 export async function createBridgeServer({ rpc, stateDir, network, pairing = new PairingCode(), name = hostname(), mode = 'isolated', eventOptions, now = Date.now, workspaceRoot, skillLibrary, gateway }) {
   const config = validateNetwork(network);
+  const checkPeer = network.lanPin ? sameLAN(config.bindHost) : null;
+  const cert = config.tlsCert ? await readFile(config.tlsCert) : null;
+  if (checkPeer) verifyLANCertificate(config, cert, network.lanPin);
   const devices = new DeviceStore(stateDir); await devices.load();
   const workspace = new Workspace(workspaceRoot); await workspace.init();
   const attachments = new AttachmentStore(stateDir); await attachments.init();
@@ -151,6 +155,7 @@ export async function createBridgeServer({ rpc, stateDir, network, pairing = new
 
   async function handle(req, res) {
     try {
+      if (checkPeer && !checkPeer(req.socket.remoteAddress)) throw new HttpError(403, 'LAN_ONLY', 'This computer only accepts devices on the same subnet.');
       if ((req.headers.host || '').toLowerCase() !== config.allowedHost) throw new HttpError(403, 'HOST_REJECTED', 'Host header does not match PUBLIC_ORIGIN.');
       const origin = req.headers.origin;
       if ((origin && origin !== config.publicOrigin) || req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'ORIGIN_REJECTED', 'Cross-origin requests are not allowed.');
@@ -179,7 +184,7 @@ export async function createBridgeServer({ rpc, stateDir, network, pairing = new
         return reply(res, 200, await revokeDevice(target));
       }
       if (req.method === 'GET' && url.pathname === '/v1/diagnostics') {
-        return reply(res, 200, { version: '0.3.0', mode, codexReady: !!rpc.ready && !rpc.closed, workspaceEnabled: !!workspace.root, pairedDeviceCount: devices.devices.length, pendingRequests: pending.size, eventBufferCount: events.events.length, limits: FILE_LIMITS, capabilities: ['threads','models','attachments','devices','diagnostics',...(workspace.root ? ['workspace','preview','download'] : []),...(skillLibrary ? ['skills'] : []),...(gateway ? ['web','push'] : [])] });
+        return reply(res, 200, { version: '0.4.0', mode, codexReady: !!rpc.ready && !rpc.closed, workspaceEnabled: !!workspace.root, pairedDeviceCount: devices.devices.length, pendingRequests: pending.size, eventBufferCount: events.events.length, limits: FILE_LIMITS, capabilities: ['threads','models','attachments','devices','diagnostics',...(workspace.root ? ['workspace','preview','download'] : []),...(skillLibrary ? ['skills'] : []),...(gateway ? ['web','push'] : [])] });
       }
       if (req.method === 'GET' && url.pathname === '/v1/models') return reply(res, 200, sanitize(await call('model/list', { limit: 100, cursor: pagination(url), includeHidden: false })));
       if (req.method === 'POST' && url.pathname === '/v1/threads') {
@@ -290,7 +295,7 @@ export async function createBridgeServer({ rpc, stateDir, network, pairing = new
   }
   const options = { maxHeaderSize: 8192, requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 5000 };
   const server = config.tlsCert
-    ? https.createServer({ ...options, cert: await readFile(config.tlsCert), key: await readFile(config.tlsKey), minVersion: 'TLSv1.2' }, handle)
+    ? https.createServer({ ...options, cert, key: await readFile(config.tlsKey), minVersion: 'TLSv1.2' }, handle)
     : http.createServer(options, handle);
   return {
     server, config, pairing, devices, events, revokeDevice,

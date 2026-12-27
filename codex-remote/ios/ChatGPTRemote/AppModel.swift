@@ -35,13 +35,13 @@ final class AppModel: ObservableObject {
     init() {
         if let data = UserDefaults.standard.data(forKey: storageKey),
            let saved = try? JSONDecoder().decode([HostProfile].self, from: data) {
-            hosts = saved.filter { GatewayOrigin(rootInput: $0.origin) != nil }
+            hosts = saved.filter { $0.gateway != nil }
         }
     }
 
-    func pair(address: String, code: String, deviceName: String) async throws {
+    func pair(address: String, code: String, deviceName: String, certificatePin: String? = nil) async throws {
         let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let origin = GatewayOrigin(rootInput: input) else {
+        guard let origin = GatewayOrigin(rootInput: input, certificatePin: certificatePin) else {
             throw RemoteError(code: "INVALID_ORIGIN", message: "请输入完整 HTTPS 地址，只包含主机与端口，不要包含路径、查询参数或登录信息。")
         }
         let pairingCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,7 +61,8 @@ final class AppModel: ObservableObject {
             throw RemoteError(code: "PAIRING_RESPONSE", message: "电脑返回的配对响应不完整。")
         }
         let profile = HostProfile(id: UUID(), origin: origin.canonical,
-                                  name: reply["name"].string ?? origin.rootURL.host ?? "我的电脑", deviceID: deviceID)
+                                  name: reply["name"].string ?? origin.rootURL.host ?? "我的电脑", deviceID: deviceID,
+                                  certificatePin: origin.certificatePin)
         try KeychainStore.save(token, account: profile.keychainAccount)
         hosts.append(profile)
         saveHosts()
@@ -75,7 +76,7 @@ final class AppModel: ObservableObject {
         }
         disconnect()
         currentHost = profile
-        guard let origin = GatewayOrigin(rootInput: profile.origin) else { return }
+        guard let origin = profile.gateway else { return }
         do {
             api = RemoteAPI(origin: origin, token: try KeychainStore.read(account: profile.keychainAccount))
             connectionNote = "正在连接电脑…"
@@ -243,7 +244,7 @@ final class AppModel: ObservableObject {
 
     func remove(_ host: HostProfile, revoke: Bool) async throws {
         if revoke {
-            guard let origin = GatewayOrigin(rootInput: host.origin) else { return }
+            guard let origin = host.gateway else { return }
             let client = RemoteAPI(origin: origin, token: try KeychainStore.read(account: host.keychainAccount))
             defer { client.cancel() }
             _ = try await client.request(["v1", "devices", "self"], method: "DELETE")
@@ -304,7 +305,7 @@ final class AppModel: ObservableObject {
         await withTaskGroup(of: (UUID, Bool).self) { group in
             for host in profiles {
                 group.addTask {
-                    guard let origin = GatewayOrigin(rootInput: host.origin) else { return (host.id, false) }
+                    guard let origin = host.gateway else { return (host.id, false) }
                     let client = RemoteAPI(origin: origin, timeout: 5)
                     defer { client.cancel() }
                     do { _ = try await client.request(["health"]); return (host.id, true) }

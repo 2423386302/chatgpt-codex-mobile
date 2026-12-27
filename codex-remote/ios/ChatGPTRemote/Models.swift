@@ -46,7 +46,13 @@ struct HostProfile: Identifiable, Codable, Hashable {
     let origin: String
     var name: String
     let deviceID: String
-    var keychainAccount: String { origin + "|" + deviceID }
+    // Public certificate fingerprint only. Existing profiles decode with nil
+    // and keep their original keychain account and system trust policy.
+    let certificatePin: String?
+    var gateway: GatewayOrigin? { GatewayOrigin(rootInput: origin, certificatePin: certificatePin) }
+    var keychainAccount: String {
+        origin + "|" + deviceID + (certificatePin.map { "|" + $0 } ?? "")
+    }
 }
 
 struct RemoteThread: Identifiable, Equatable {

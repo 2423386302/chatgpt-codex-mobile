@@ -15,6 +15,7 @@ const required = [
   'ios/ChatGPTRemote.xcodeproj/project.pbxproj',
   'ios/ChatGPTRemote.xcodeproj/xcshareddata/xcschemes/ChatGPTRemote.xcscheme',
   'scripts/build-ipa.sh', 'tests/ios-model-smoke.swift',
+  'Start-LAN.ps1', 'Start-LAN.cmd', 'tests/simulator-ui.sh',
   'Start-Host.ps1', 'Start-Host.cmd', 'README.md', 'NOTICE.md', 'LICENSE',
 ];
 
@@ -143,6 +144,11 @@ assert.equal(parsed.info.CFBundlePackageType, 'APPL');
 assert.ok(parsed.info.NSLocalNetworkUsageDescription, 'LAN access needs a user-facing purpose');
 assert.notEqual(parsed.info.NSAppTransportSecurity?.NSAllowsArbitraryLoads, true, 'Do not disable ATS globally');
 
+assert.deepEqual(parsed.info.NSAppTransportSecurity, { NSAllowsLocalNetworking: true });
+const hostViews = text('ios/ChatGPTRemote/HostViews.swift');
+assert.match(hostViews, /Start-LAN\.cmd/);
+assert.match(hostViews, /certificatePin: pin/);
+assert.match(hostViews, /LAN_UI_TEST && targetEnvironment\(simulator\)/);
 assert.notEqual(parsed.info.UIDesignRequiresCompatibility, true, 'Must not opt out of native Liquid Glass');
 const design = text('ios/ChatGPTRemote/Preferences.swift');
 const conversation = text('ios/ChatGPTRemote/ConversationView.swift');

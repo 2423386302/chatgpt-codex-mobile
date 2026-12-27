@@ -4,7 +4,11 @@ import UIKit
 struct HostListView: View {
     @Environment(\.remoteAccent) private var remoteAccent
     @EnvironmentObject private var model: AppModel
+    #if LAN_UI_TEST && targetEnvironment(simulator)
+    @State private var adding = ProcessInfo.processInfo.arguments.contains("-PreviewPairing")
+    #else
     @State private var adding = false
+    #endif
     @State private var settingsHost: HostProfile?
     @State private var preferences = false
 
@@ -39,7 +43,7 @@ struct HostListView: View {
                         VStack(spacing: 12) {
                             Image(systemName: "personalhotspot").font(.largeTitle).foregroundStyle(.tertiary)
                             Text("添加第一台电脑").font(.headline)
-                            Text("先在电脑启动 Codex Remote Host，再使用 HTTPS 地址与配对码连接。")
+                            Text("手机和电脑接入同一局域网，电脑双击 Start-LAN.cmd，再用本应用扫码。")
                                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             Button { adding = true } label: { Label("添加电脑", systemImage: "plus") }
                                 .controlSize(.large).remoteAction(prominent: true)
@@ -88,60 +92,216 @@ struct AddHostView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var pairingCode = ""
+    @State private var certificatePin: String?
+    @State private var scannedAddress: String?
     @State private var deviceName = UIDevice.current.model
     @State private var scanner = false
     @State private var submitting = false
     @State private var error: String?
+    @FocusState private var editing: Field?
+    private enum Field: Hashable { case address, code, name }
+
+    private var hasCode: Bool { !pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var validForm: Bool {
+        !submitting && hasCode && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (certificatePin == nil || address == scannedAddress)
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Label("只连接你信任的电脑", systemImage: "lock.shield.fill").font(.headline)
-                    Text("配对后，此设备可以查看会话、发送指令以及批准电脑上的工具操作。")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Section {
-                    Button { scanner = true } label: {
-                        Label("扫描电脑配对二维码", systemImage: "qrcode.viewfinder")
-                            .frame(maxWidth: .infinity).padding(.vertical, 4)
-                    }.remoteAction(prominent: true).listRowBackground(Color.clear)
-                    NavigationLink { ConnectGuide() } label: { Label("手机与电脑怎么连接？", systemImage: "questionmark.circle") }
-                }
-                Section("电脑地址") {
-                    TextField("https://your-computer.example", text: $address)
-                        .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Text("只填写 HTTPS Origin（域名/IP 与端口）。证书必须受 iOS 信任；不提供跳过 TLS 校验。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section("配对") {
-                    SecureField("电脑显示的配对码", text: $pairingCode)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.oneTimeCode)
-                    TextField("本机名称", text: $deviceName)
-                }
-                if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) } }
-                Section {
-                    Button {
-                        submitting = true; error = nil
-                        Task {
-                            do {
-                                try await model.pair(address: address, code: pairingCode, deviceName: deviceName)
-                                pairingCode = ""; dismiss()
-                            } catch { self.error = error.localizedDescription }
-                            submitting = false
+            ScrollViewReader { proxy in
+                Form {
+                    scanSection
+                    addressSection
+                    pairingSection
+                    if let error {
+                        Section {
+                            Label {
+                                Text(verbatim: error).font(.subheadline).foregroundStyle(.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            }
                         }
-                    } label: {
-                        HStack { Spacer(); if submitting { ProgressView() }; Text(submitting ? "正在配对…" : "配对并添加").bold(); Spacer() }
-                    }.remoteAction(prominent: true).controlSize(.large)
-                        .listRowBackground(Color.clear)
-                        .disabled(submitting || address.isEmpty || pairingCode.isEmpty || deviceName.isEmpty)
+                    }
+                    Section {
+                        Button(action: submit) {
+                            HStack {
+                                if submitting { ProgressView() }
+                                Text(submitting ? "正在配对…" : "配对并添加").bold()
+                            }.frame(maxWidth: .infinity).padding(.vertical, 4)
+                        }.remoteAction(prominent: true).controlSize(.large)
+                            .listRowBackground(Color.clear).disabled(!validForm)
+                            .id("pair-submit")
+                    } footer: {
+                        Text("只添加你信任的电脑。配对后，本机可查看会话、发送指令和批准工具操作。")
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .disabled(submitting)
+                .onChange(of: error) { value in
+                    if value != nil { proxy.scrollTo("pair-submit", anchor: .bottom) }
                 }
             }
-            .sheet(isPresented: $scanner) { PairScanner { origin, code in address = origin; pairingCode = code; scanner = false } }
+            .sheet(isPresented: $scanner) {
+                PairScanner { origin, code, pin in
+                    address = origin; scannedAddress = origin; certificatePin = pin
+                    pairingCode = code; error = nil; scanner = false
+                }
+            }
             .navigationTitle("添加电脑").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { pairingCode = ""; dismiss() }.disabled(submitting) } }
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { pairingCode = ""; dismiss() }.disabled(submitting)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { editing = nil }
+                }
+            }
             .interactiveDismissDisabled(submitting)
+            #if LAN_UI_TEST && targetEnvironment(simulator)
+            .onAppear {
+                guard ProcessInfo.processInfo.arguments.contains("-PreviewScanned") else { return }
+                address = "https://192.168.12.34:8787/"
+                scannedAddress = address
+                certificatePin = String(repeating: "a1b2c3d4", count: 8)
+                pairingCode = "0000-0000-0000-0000"
+            }
+            #endif
         }
+    }
+
+    private var scanSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("同一局域网配对", systemImage: "wifi").font(.headline)
+                Text("手机和电脑连接同一个路由器。电脑双击 Start-LAN.cmd，再用这里的扫码按钮连接。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    editing = nil; scanner = true
+                } label: {
+                    Label("扫描电脑配对二维码", systemImage: "qrcode.viewfinder")
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                }.remoteAction(prominent: true)
+            }.padding(.vertical, 6)
+            NavigationLink { ConnectGuide() } label: {
+                Label("手机与电脑怎么连接？", systemImage: "questionmark.circle")
+            }
+        }
+    }
+
+    private var addressSection: some View {
+        Section("电脑地址") {
+            if let pin = certificatePin {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: address).foregroundStyle(.primary).textSelection(.enabled)
+                    Label("已锁定局域网证书指纹", systemImage: "lock.shield.fill").font(.subheadline.bold())
+                    Text(verbatim: "SHA-256  \(pin.prefix(12))…\(pin.suffix(8))")
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                    Text("连接时会核对指纹。更换电脑或地址后，请重新扫码。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(.vertical, 4)
+                Button("清除扫码信息，改为手动输入") {
+                    address = ""; scannedAddress = nil; certificatePin = nil
+                    pairingCode = ""; error = nil; editing = .address
+                }
+            } else {
+                TextField("https://your-computer.example", text: Binding(
+                    get: { address },
+                    set: { value in
+                        if value != address {
+                            pairingCode = ""; scannedAddress = nil; error = nil
+                            address = value
+                        }
+                    }
+                ))
+                .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never)
+                .autocorrectionDisabled().focused($editing, equals: .address).submitLabel(.next)
+                .onSubmit { editing = .code }
+                Text("手动输入仅适用于有系统可信证书的 HTTPS 地址。局域网请扫码，或在扫码页粘贴电脑显示的完整配对链接。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var pairingSection: some View {
+        Section("配对") {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("配对码").font(.subheadline.bold())
+                    Spacer()
+                    if hasCode {
+                        Label("已填写", systemImage: "checkmark.circle.fill").font(.caption)
+                    } else {
+                        Text("未填写").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                SecureField("电脑显示的配对码", text: $pairingCode)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .textContentType(.oneTimeCode).focused($editing, equals: .code)
+                    .accessibilityLabel("配对码").submitLabel(.next)
+                    .onSubmit { editing = .name }
+                    .onChange(of: pairingCode) { _ in error = nil }
+            }.padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("本机名称").font(.subheadline.bold())
+                TextField("本机名称", text: $deviceName)
+                    .focused($editing, equals: .name).submitLabel(.done)
+                    .onChange(of: deviceName) { _ in error = nil }
+            }.padding(.vertical, 4)
+        }
+    }
+
+    private func submit() {
+        guard validForm else { return }
+        editing = nil; submitting = true; error = nil
+        let endpoint = address, code = pairingCode, name = deviceName, pin = certificatePin
+        Task {
+            defer { submitting = false }
+            do {
+                try await model.pair(address: endpoint, code: code, deviceName: name, certificatePin: pin)
+                pairingCode = ""; dismiss()
+            } catch {
+                self.error = pairingFailure(error)
+            }
+        }
+    }
+
+    private func pairingFailure(_ failure: Error) -> String {
+        if let remote = failure as? RemoteError {
+            switch remote.code {
+            case "PAIRING_FAILED", "INVALID_CODE":
+                return "配对码无效、已使用或已过期。在电脑窗口输入 pair 回车，再扫描新二维码。"
+            case "RATE_LIMITED": return "配对次数过多。请等待一分钟，再核对配对码重试。"
+            case "DEVICE_LIMIT": return "电脑已达到配对上限。请先在电脑端撤销不再使用的设备。"
+            case "INVALID_DEVICE_NAME": return "本机名称需为 1 至 80 个可打印字符。"
+            case "CODEX_UNAVAILABLE": return "电脑端 Codex 未就绪。请重启电脑端并重新扫码。"
+            case "HOST_REJECTED", "ORIGIN_REJECTED": return "地址与电脑当前设置不符，请扫描最新的配对二维码。"
+            default: return remote.message
+            }
+        }
+        if let urlError = failure as? URLError {
+            switch urlError.code {
+            case .cannotFindHost, .dnsLookupFailed:
+                if URL(string: address)?.host?.lowercased().hasSuffix(".ts.net") == true {
+                    return "这是 Tailscale 远程地址，手机暂时找不到它。使用局域网时，请在电脑双击 Start-LAN.cmd，再重新扫码。"
+                }
+                return "找不到电脑地址。请确认手机和电脑连接同一局域网，再扫描最新二维码。"
+            case .notConnectedToInternet, .dataNotAllowed:
+                return "网络不可用。请连接 Wi-Fi，并在系统设置 → 隐私与安全性 → 本地网络中允许本应用访问。"
+            case .timedOut, .cannotConnectToHost, .networkConnectionLost:
+                return "连接不上电脑。请检查同一局域网、本地网络权限、电脑端窗口和防火墙，再重新扫码。"
+            case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
+                 .serverCertificateNotYetValid, .secureConnectionFailed, .cancelled, .userCancelledAuthentication:
+                return "未能验证安全连接。请核对电脑和手机时间，只扫描你信任的电脑刚生成的二维码。"
+            default: break
+            }
+        }
+        return "配对未完成。请检查网络及电脑端状态，再扫描最新二维码重试。"
     }
 }
 
@@ -325,28 +485,24 @@ struct ThreadListView: View {
 private struct ConnectGuide: View {
     var body: some View {
         List {
-            Section("1 · 连接到同一私有网络") {
-                Text("电脑安装并登录 Codex，准备 Node.js 24 或更高版本。在电脑和 iPhone 上安装 Tailscale、登录同一网络并保持连接。")
+            Section("1 · 使用同一个路由器") {
+                Text("手机连接家里的 Wi-Fi。电脑可以连同一 Wi-Fi，也可以用网线连接同一个路由器。无需 Tailscale。")
             }
-            Section("2 · 在 Windows PowerShell 中运行") {
-                command("tailscale serve --bg http://127.0.0.1:8787")
-                command("tailscale serve status")
-                Text("首次使用时，按 Tailscale 的提示开启 Serve。记下状态中显示的 https://…ts.net 地址。不要使用 127.0.0.1 作为手机地址。")
+            Section("2 · 在 Windows 启动电脑端") {
+                Text("登录电脑上的 Codex，确保已安装 Node.js 24 或更高版本。解压新版电脑端 ZIP，双击 codex-remote 文件夹里的 Start-LAN.cmd。")
+                Text("保持电脑唤醒，保留显示二维码的窗口。若 Windows 弹出防火墙提示，只允许受信任的专用网络。")
             }
-            Section("3 · 启动电脑端") {
-                Text("解压电脑端 ZIP，双击 codex-remote 目录中的 Start-Host.cmd，粘贴刚才的 HTTPS 地址并回车。保持窗口打开。")
+            Section("3 · 用本应用扫码") {
+                Text("返回“添加电脑”，点“扫描电脑配对二维码”，对准电脑上的局域网二维码。不要使用系统相机或 Safari。")
+                Text("核对电脑地址后点“配对并添加”。首次连接时请允许访问本地网络。局域网证书指纹由二维码提供，无需安装证书。")
+                Text("配对码只能使用一次，10 分钟后过期。可在电脑窗口输入 pair 并按回车，再扫描新二维码。不要分享二维码或链接。")
             }
-            Section("4 · 在此设备配对") {
-                Text("返回“添加电脑”，扫描电脑窗口里的二维码。核对地址后点“配对并添加”。也可手动输入 HTTPS 地址、一次性配对码和设备名。")
-                Text("配对码仅用一次，10 分钟后失效。在电脑主机窗口输入 pair 可生成新码。请勿分享配对信息。")
+            Section("连不上怎么办？") {
+                Text("在系统设置 → 隐私与安全性 → 本地网络中开启本应用的权限。检查两端是否在同一局域网，避开访客网络及设备隔离。")
+                Text("电脑地址变更或出现旧的 .ts.net 域名时，重新运行 Start-LAN.cmd 并扫描新二维码。")
             }
-            Section("如果连接失败") {
-                Text("先用本机 Safari 打开同一 HTTPS 地址，出现配对页就说明网络可达，不用在网页另行配对。若打不开，请确认电脑未休眠、主机仍运行，两端 Tailscale 均在线且允许互访。")
-            }
-        }.navigationTitle("连接指南").navigationBarTitleDisplayMode(.inline)
-    }
-    private func command(_ value: String) -> some View {
-        Text(verbatim: value).font(.system(.subheadline, design: .monospaced))
-            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+        .navigationTitle("连接指南").navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.visible, for: .navigationBar)
     }
 }

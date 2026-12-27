@@ -1,6 +1,48 @@
 import Foundation
+import CryptoKit
+import Security
+
+enum LANTrust {
+    // Evaluate the certificate on the actual TLS challenge, anchored solely
+    // to its exact QR-pinned leaf. Do not add trust to the device keychain.
+    static func accepts(_ trust: SecTrust, host: String, port: Int, origin: GatewayOrigin) -> Bool {
+        guard let pin = origin.certificatePin, origin.matchesTLS(host: host, port: port),
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else { return false }
+        let digest = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+        let fingerprint = digest.map { String(format: "%02x", $0) }.joined()
+        guard fingerprint == pin,
+              SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess else { return false }
+        return SecTrustEvaluateWithError(trust, nil)
+    }
+}
 
 private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+    private let origin: GatewayOrigin
+
+    init(origin: GatewayOrigin) {
+        self.origin = origin
+        super.init()
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard origin.certificatePin != nil, space.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let trust = space.serverTrust,
+              LANTrust.accepts(trust, host: space.host, port: space.port, origin: origin) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
@@ -20,14 +62,27 @@ final class RemoteAPI {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = max(timeout, 60)
-        session = URLSession(configuration: configuration, delegate: RedirectGuard(), delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: RedirectGuard(origin: origin), delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
     func cancel() { session.invalidateAndCancel() }
+
+    private func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do { return try await session.data(for: request) }
+        catch let error as URLError {
+            if origin.certificatePin != nil, !Task.isCancelled,
+               [URLError.Code.cancelled, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .secureConnectionFailed].contains(error.code) {
+                throw RemoteError(code: "LAN_TLS_FAILED", message: "无法验证局域网电脑的证书。请核对电脑地址、系统时间，并用电脑窗口中的新二维码重新配对。")
+            }
+            throw error
+        }
+    }
 
     func request(_ path: [String], method: String = "GET", query: [String: String] = [:], body: JSONValue? = nil) async throws -> JSONValue {
         var url = origin.rootURL
@@ -48,7 +103,7 @@ final class RemoteAPI {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await load(request)
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse, let finalURL = response.url, origin.admits(finalURL) else { throw invalidURL() }
         guard data.count <= 16 * 1024 * 1024 else { throw RemoteError(code: "RESPONSE_TOO_LARGE", message: "电脑返回的数据过大，请减少历史记录范围。") }
@@ -72,7 +127,7 @@ final class RemoteAPI {
         guard let url = components.url, origin.admits(url) else { throw invalidURL() }
         var request = URLRequest(url: url)
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await load(request)
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse, let final = response.url, origin.admits(final) else { throw invalidURL() }
         guard (200...299).contains(response.statusCode) else {

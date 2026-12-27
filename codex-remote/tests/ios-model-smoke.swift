@@ -50,6 +50,41 @@ struct IOSModelSmoke {
         expect(ipv6.canonical == "https://[::1]:8787/", "IPv6 canonicalization")
         expect(ipv6.admits(URL(string: "https://[::1]:8787/v1/pair")!), "equivalent IPv6 authority")
 
+        let pin = String(repeating: "af", count: 32)
+        let code = "0123-4567-89AB-CDEF"
+        let link = ipv4.canonical + "#pair=" + code + "&pin=" + pin
+        guard let scanned = PairingLink(link) else { fatalError("LAN pairing link rejected") }
+        expect(scanned.origin.certificatePin == pin && scanned.code == code, "separate QR pin and secret")
+        expect(scanned.origin.canonical == ipv4.canonical, "never store QR secrets in the origin")
+        expect(scanned.origin.matchesTLS(host: "192.168.1.42", port: 8787), "challenge authority")
+        expect(!scanned.origin.matchesTLS(host: "192.168.1.42", port: 443), "wrong challenge port")
+        expect(!scanned.origin.matchesTLS(host: "192.168.1.43", port: 8787), "wrong challenge host")
+        expect(PairingLink(origin.canonical + "#pair=" + code)?.origin == origin, "legacy QR system trust")
+        expect(PairingLink(ipv4.canonical + "#pair=" + code)?.origin == ipv4, "no pin without QR pin field")
+        for address in ["10.0.0.1", "172.16.1.10", "172.31.255.1", "192.168.1.1"] {
+            expect(GatewayOrigin(rootInput: "https://" + address, certificatePin: pin) != nil, "RFC 1918: " + address)
+        }
+        for address in ["10.1.2.3.example", "10.1.2.3.4", "192.0.2.5", "192.169.1.2",
+                        "172.15.1.2", "172.32.0.1", "127.0.0.1", "100.64.0.5", "169.254.1.2", "[::1]", "host.local"] {
+            expect(GatewayOrigin(rootInput: "https://" + address, certificatePin: pin) == nil, "non-LAN pin: " + address)
+        }
+        for invalid in [link + "&pin=" + pin, link + "0", String(link.dropLast()), link + "&x=1",
+                        link.replacingOccurrences(of: pin, with: pin.uppercased()),
+                        link.replacingOccurrences(of: pin, with: ""),
+                        link.replacingOccurrences(of: code, with: "XXXX"),
+                        link.replacingOccurrences(of: "https:", with: "http:")] {
+            expect(PairingLink(invalid) == nil, "reject malformed, duplicate, or insecure LAN pin link")
+        }
+        let profile = HostProfile(id: UUID(), origin: scanned.origin.canonical, name: "Home",
+                                  deviceID: "phone", certificatePin: scanned.origin.certificatePin)
+        let saved = try JSONEncoder().encode(profile)
+        let restored = try JSONDecoder().decode(HostProfile.self, from: saved)
+        expect(restored.gateway == scanned.origin, "reconnect with persisted pin")
+        let previous = #"{"id":"A0000000-0000-4000-8000-000000000000","origin":"https://old.example/","name":"Work","deviceID":"phone"}"#
+        let old = try JSONDecoder().decode(HostProfile.self, from: Data(previous.utf8))
+        expect(old.certificatePin == nil && old.keychainAccount == "https://old.example/|phone", "legacy profiles still load")
+        expect(profile.keychainAccount != profile.origin + "|phone", "LAN token bound to fingerprint")
+
         let payload = try decode(#"{"cursor":179824812345600,"events":[],"ok":true}"#)
         expect(payload["cursor"].int64 == 179_824_812_345_600, "event cursor retains integer precision")
         expect(payload["ok"].bool, "boolean is not confused with a number")

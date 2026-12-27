@@ -4,7 +4,7 @@ import UIKit
 
 /// Only fill the form. Never send a request or follow arbitrary links on scan.
 struct PairScanner: View {
-    let onRead: (String, String) -> Void
+    let onRead: (String, String, String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var link = ""
     @State private var failed = false
@@ -50,12 +50,10 @@ struct PairScanner: View {
 
     private func read(_ raw: String) {
         guard !selected else { return }
-        let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "#pair=")
-        guard parts.count == 2, let origin = GatewayOrigin(rootInput: parts[0]),
-              parts[1].range(of: #"^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"#, options: .regularExpression) != nil else {
-            failed = true; return
-        }
-        selected = true; link = ""; onRead(origin.canonical, parts[1]); dismiss()
+        guard let scanned = PairingLink(raw) else { failed = true; return }
+        selected = true; link = ""
+        onRead(scanned.origin.canonical, scanned.code, scanned.origin.certificatePin)
+        dismiss()
     }
 }
 
